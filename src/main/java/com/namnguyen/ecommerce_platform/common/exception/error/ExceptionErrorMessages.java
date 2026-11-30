@@ -18,6 +18,9 @@ public final class ExceptionErrorMessages {
     public static final String REQUEST_CONFLICT_TRY_AGAIN =
             "The request conflicted with another operation. Please try again.";
 
+    public static final String RESOURCE_ALREADY_EXISTS =
+            "The request conflicts with existing data.";
+
     public static String invalidParameter(String parameter) {
         return "Invalid parameter: " + parameter  + ".";
     }

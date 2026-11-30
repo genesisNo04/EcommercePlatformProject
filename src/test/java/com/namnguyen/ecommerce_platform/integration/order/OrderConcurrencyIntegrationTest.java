@@ -1,20 +1,21 @@
 package com.namnguyen.ecommerce_platform.integration.order;
 
+import com.namnguyen.ecommerce_platform.common.exception.DuplicateResourceException;
 import com.namnguyen.ecommerce_platform.integration.BaseIntegrationTest;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderItemRequest;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderRequest;
 import com.namnguyen.ecommerce_platform.order.dto.OrderResponse;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
 import com.namnguyen.ecommerce_platform.order.service.OrderService;
+import com.namnguyen.ecommerce_platform.payment.dto.PaymentRequest;
+import com.namnguyen.ecommerce_platform.payment.enums.PaymentMethod;
+import com.namnguyen.ecommerce_platform.payment.service.PaymentService;
 import com.namnguyen.ecommerce_platform.product.entity.Product;
 import com.namnguyen.ecommerce_platform.product.enums.ProductStatus;
 import com.namnguyen.ecommerce_platform.product.exception.InsufficientStockException;
 import com.namnguyen.ecommerce_platform.user.entity.User;
-import com.namnguyen.ecommerce_platform.user.enums.Role;
 import org.assertj.core.api.SoftAssertions;
-import org.hibernate.dialect.lock.PessimisticEntityLockException;
 import org.junit.jupiter.api.RepeatedTest;
-import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.ArrayList;
@@ -24,12 +25,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 import static org.assertj.core.api.Assertions.*;
-import static org.testcontainers.shaded.org.bouncycastle.asn1.cmc.CMCStatus.failed;
 
 public class OrderConcurrencyIntegrationTest extends BaseIntegrationTest {
 
     @Autowired
     private OrderService orderService;
+
+    @Autowired
+    private PaymentService paymentService;
 
     @RepeatedTest(5)
     void concurrentOrders_shouldNeverOversell()  throws Exception {
@@ -193,6 +196,71 @@ public class OrderConcurrencyIntegrationTest extends BaseIntegrationTest {
                     .orElseThrow().getQuantity()).isEqualTo(expectedStock);
             softly.assertThat(productRepository.findById(secondProduct.getId())
                     .orElseThrow().getQuantity()).isEqualTo(expectedStock);
+        });
+    }
+
+    @RepeatedTest(5)
+    void concurrentOrders_submitPaymentMultipleTimes_shouldSuccessOnlyOnce() throws Exception {
+        int stock = 1000;
+        int orderQuantity = 10;
+        int threads = 10;
+
+        Product firstProduct = persistProduct(
+                VALID_PRODUCT_NAME,
+                VALID_PRODUCT_DESCRIPTION,
+                VALID_PRODUCT_PRICE,
+                stock,
+                ProductStatus.ACTIVE
+        );
+
+        Product secondProduct = persistProduct(
+                VALID_PRODUCT_NAME,
+                VALID_PRODUCT_DESCRIPTION,
+                VALID_PRODUCT_PRICE,
+                stock,
+                ProductStatus.ACTIVE
+        );
+
+        User user = persistDefaultCustomer();
+
+        OrderResponse orderResponse = orderService.createOrder(
+                new CreateOrderRequest(List.of(
+                        new CreateOrderItemRequest(secondProduct.getId(), orderQuantity),
+                        new CreateOrderItemRequest(firstProduct.getId(), orderQuantity)
+                )),
+                user.getId());
+
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch startGate = new CountDownLatch(1);
+        AtomicInteger success = new AtomicInteger();
+        AtomicInteger failed = new AtomicInteger();
+        List<Future<?>> futures = new ArrayList<>();
+
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                startGate.await();
+                try {
+                    paymentService.submitPayment(orderResponse.orderId(), user.getId(), new PaymentRequest(PaymentMethod.CARD));
+                    success.incrementAndGet();
+                } catch (DuplicateResourceException e) {
+                    failed.incrementAndGet();
+                }
+
+                return null;
+            }));
+        }
+
+        startGate.countDown();
+        pool.shutdown();
+        assertThat(pool.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
+
+        for (Future<?> future : futures) {
+            future.get();
+        }
+
+        SoftAssertions.assertSoftly(softly -> {
+            softly.assertThat(success.get()).isEqualTo(1);
+            softly.assertThat(failed.get()).isEqualTo(threads - 1);
         });
     }
 }
