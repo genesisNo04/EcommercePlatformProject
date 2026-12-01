@@ -105,12 +105,6 @@ public abstract class AbstractIntegrationTestSupport {
         PostgreSQLContainer postgreSQLContainer() {
             return new PostgreSQLContainer("postgres:16-alpine");
         }
-
-        @Bean
-        @Primary
-        CacheManager noOpCacheManager() {
-            return new NoOpCacheManager();
-        }
     }
 
     protected User persistUser(String email,

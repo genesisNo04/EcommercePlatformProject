@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -19,6 +20,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.ObjectMapper;
 
+import static com.namnguyen.ecommerce_platform.common.exception.error.ExceptionErrorMessages.RESOURCE_ALREADY_EXISTS;
+import static com.namnguyen.ecommerce_platform.common.exception.error.ExceptionErrorMessages.UNEXPECTED_ERROR;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.AuthTestMessages.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.VALIDATION_FAILED;
@@ -29,6 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+
+import java.sql.SQLException;
 
 @WebMvcTest(AuthController.class)
 @AutoConfigureMockMvc(addFilters = false)
@@ -728,6 +733,64 @@ public class AuthControllerTest {
                 .andExpect(jsonPath("$.uri").value(REGISTER_URI));
 
         verify(authService).register(any(RegisterRequest.class));
+        verifyNoMoreInteractions(authService);
+    }
+
+    @Test
+    void register_whenUniqueViolation_returnsConflict() throws Exception {
+        RegisterRequest registerRequest = new RegisterRequest(
+                VALID_EMAIL,
+                VALID_PASSWORD,
+                VALID_FIRST_NAME,
+                VALID_LAST_NAME,
+                VALID_PHONE_NUMBER
+        );
+
+        when(authService.register(registerRequest))
+                .thenThrow(new DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint \"users_email_key\"",
+                        new SQLException("duplicate key value violates unique constraint", "23505")));
+
+        mockMvc.perform(post(REGISTER_URI)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(registerRequest)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.CONFLICT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(RESOURCE_ALREADY_EXISTS))
+                .andExpect(jsonPath("$.uri").value(REGISTER_URI));
+
+        verify(authService).register(registerRequest);
+        verifyNoMoreInteractions(authService);
+    }
+
+    @Test
+    void register_whenNotNullViolation_returnsInternalServerError() throws Exception {
+        RegisterRequest registerRequest = new RegisterRequest(
+                VALID_EMAIL,
+                VALID_PASSWORD,
+                VALID_FIRST_NAME,
+                VALID_LAST_NAME,
+                VALID_PHONE_NUMBER
+        );
+
+        when(authService.register(registerRequest))
+                .thenThrow(new DataIntegrityViolationException(
+                        "null value in column \"email\" violates not-null constraint",
+                        new SQLException("null value violates not-null constraint", "23502")));
+
+        mockMvc.perform(post(REGISTER_URI)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(registerRequest)))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.INTERNAL_SERVER_ERROR.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(UNEXPECTED_ERROR))
+                .andExpect(jsonPath("$.uri").value(REGISTER_URI));
+
+        verify(authService).register(registerRequest);
         verifyNoMoreInteractions(authService);
     }
 }

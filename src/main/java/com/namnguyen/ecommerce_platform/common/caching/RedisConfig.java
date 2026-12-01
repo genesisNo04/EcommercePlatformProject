@@ -56,9 +56,11 @@ public class RedisConfig {
             configs.putAll(provider.cacheConfiguration());
         }
 
-        RedisCacheWriter cacheWriter = RedisCacheWriter.nonLockingRedisCacheWriter(
+        RedisCacheWriter cacheWriter = RedisCacheWriter.create(
                 connectionFactory,
-                BatchStrategies.scan(1000)
+                configurer -> configurer
+                        .immediateWrites()
+                        .batchStrategy(BatchStrategies.scan(1000))
         );
 
         return RedisCacheManager.builder(cacheWriter)
