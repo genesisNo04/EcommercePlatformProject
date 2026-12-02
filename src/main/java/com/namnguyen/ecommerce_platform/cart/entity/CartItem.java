@@ -14,7 +14,6 @@ import lombok.*;
 @Table(
         name = "cart_items",
         indexes = {
-                @Index(name = "idx_cart_items_cart_id", columnList = "cart_id"),
                 @Index(name = "idx_cart_items_product_id", columnList = "product_id"),
                 @Index(name = "idx_cart_items_cart_product", columnList = "cart_id,product_id")
         }

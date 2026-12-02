@@ -13,12 +13,7 @@ import java.util.List;
 @AllArgsConstructor
 @NoArgsConstructor
 @Builder
-@Table(
-        name = "carts",
-        indexes = {
-                @Index(name = "idx_carts_user_id", columnList = "user_id")
-        }
-)
+@Table(name = "carts")
 public class Cart {
 
     @Id

@@ -5,6 +5,7 @@ import com.namnguyen.ecommerce_platform.integration.AbstractIntegrationTestSuppo
 import com.namnguyen.ecommerce_platform.integration.CacheIntegrationTestConfig;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderItemRequest;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderRequest;
+import com.namnguyen.ecommerce_platform.order.dto.OrderResponse;
 import com.namnguyen.ecommerce_platform.order.service.OrderService;
 import com.namnguyen.ecommerce_platform.product.dto.ProductResponse;
 import com.namnguyen.ecommerce_platform.product.entity.Product;
@@ -12,9 +13,6 @@ import com.namnguyen.ecommerce_platform.product.service.ProductService;
 import com.namnguyen.ecommerce_platform.user.entity.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.aop.Advisor;
-import org.springframework.aop.framework.Advised;
-import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.cache.CacheManager;
@@ -25,7 +23,6 @@ import org.springframework.test.context.TestPropertySource;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {"spring.cache.type=redis",})
@@ -74,7 +71,7 @@ public class ProductCacheIntegrationTest extends AbstractIntegrationTestSupport 
     }
 
     @Test
-    void ca_afterOrderChangesStock_returnsFreshData() {
+    void getProductById_afterOrderCancelled_returnsRestoredStock() {
         Product product = persistDefaultProduct();
         User user = persistDefaultCustomer();
         int quantity = 10;
@@ -85,14 +82,23 @@ public class ProductCacheIntegrationTest extends AbstractIntegrationTestSupport 
         assertThat(productResponse.quantity()).isEqualTo(product.getQuantity());
         assertThat(productResponse.version()).isEqualTo(0L);
 
-        orderService.createOrder(
+        OrderResponse orderResponse = orderService.createOrder(
                 new CreateOrderRequest(List.of(new CreateOrderItemRequest(product.getId(), quantity))),
                 user.getId()
         );
 
         ProductResponse productResponseAfterStockChange = productService.getProductById(product.getId());
 
+        assertThat(cacheManager.getCache(CacheNames.PRODUCTS).get(product.getId())).isNotNull();
         assertThat(productResponseAfterStockChange.quantity()).isEqualTo(product.getQuantity() - quantity);
         assertThat(productResponseAfterStockChange.version()).isEqualTo(1L);
+
+        orderService.cancelOrder(orderResponse.orderId(), user.getId());
+
+        ProductResponse productResponseAfterCancel = productService.getProductById(product.getId());
+
+        assertThat(cacheManager.getCache(CacheNames.PRODUCTS).get(product.getId())).isNotNull();
+        assertThat(productResponseAfterCancel.quantity()).isEqualTo(product.getQuantity());
+        assertThat(productResponseAfterCancel.version()).isEqualTo(2L);
     }
 }
