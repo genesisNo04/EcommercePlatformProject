@@ -36,7 +36,6 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import static com.namnguyen.ecommerce_platform.common.exception.error.ExceptionErrorMessages.*;
-import static com.namnguyen.ecommerce_platform.order.error.OrderErrorMessages.ORDER_FAILED;
 import static com.namnguyen.ecommerce_platform.product.error.ProductErrorMessages.PRODUCT_HAS_BEEN_MODIFIED;
 
 @Slf4j
