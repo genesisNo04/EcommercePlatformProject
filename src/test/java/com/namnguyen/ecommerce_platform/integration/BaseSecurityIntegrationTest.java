@@ -6,6 +6,7 @@ import com.namnguyen.ecommerce_platform.common.rate_limit.RateLimitRule;
 import com.namnguyen.ecommerce_platform.common.rate_limit.RateLimitService;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MvcResult;
@@ -19,6 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
+@Import(NoOpCacheTestConfig.class)
 public abstract class BaseSecurityIntegrationTest extends AbstractIntegrationTestSupport {
 
     @MockitoBean

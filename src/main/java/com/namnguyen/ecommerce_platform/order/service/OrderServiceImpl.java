@@ -15,6 +15,7 @@ import com.namnguyen.ecommerce_platform.order.repository.OrderRepository;
 import com.namnguyen.ecommerce_platform.product.entity.Product;
 import com.namnguyen.ecommerce_platform.product.exception.InsufficientStockException;
 import com.namnguyen.ecommerce_platform.product.service.ProductLookupService;
+import com.namnguyen.ecommerce_platform.product.service.ProductStockService;
 import com.namnguyen.ecommerce_platform.user.entity.User;
 import com.namnguyen.ecommerce_platform.user.service.UserLookupService;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.Comparator;
 import java.util.List;
 
 import static com.namnguyen.ecommerce_platform.cart.error.CartErrorMessages.EMPTY_CART;
@@ -42,6 +44,7 @@ public class OrderServiceImpl implements OrderService {
     private final CartLookupService cartLookupService;
     private final ProductLookupService productLookupService;
     private final OrderLookupService orderLookupService;
+    private final ProductStockService productStockService;
 
     private void validateOrderItemQuantity(int quantity) {
         if (quantity <= 0) {
@@ -68,21 +71,14 @@ public class OrderServiceImpl implements OrderService {
                 quantity
         );
 
-        if (product.getQuantity() < quantity) {
-            throw new InsufficientStockException(insufficientStockForProduct(product.getName()));
-        }
+        productStockService.decreaseStock(product, quantity);
 
-        product.setQuantity(product.getQuantity() - quantity);
-        product.updateStatusBasedOnQuantity();
-
-        OrderItem item = OrderItem.builder()
+        return OrderItem.builder()
                 .order(order)
                 .product(product)
                 .quantity(quantity)
                 .price(product.getPrice())
                 .build();
-
-        return item;
     }
 
     private BigDecimal calculateTotal(List<OrderItem> items) {
@@ -93,11 +89,10 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private void restoreStock(Order order) {
-        for (OrderItem item : order.getOrderItems()) {
-            Product product = item.getProduct();
-            product.setQuantity(product.getQuantity() + item.getQuantity());
-            product.updateStatusBasedOnQuantity();
-        }
+        order.getOrderItems().stream()
+                .sorted(Comparator.comparing(item -> item.getProduct().getId()))
+                .forEach(item -> productStockService.increaseStock(
+                        item.getProduct(), item.getQuantity()));
     }
 
     private void validateOrderCanBeCancelled(Order order) {
@@ -147,6 +142,7 @@ public class OrderServiceImpl implements OrderService {
 
         List<OrderItem> items = request.items()
                 .stream()
+                .sorted(Comparator.comparing(CreateOrderItemRequest::productId))
                 .map(item -> createOrderItem(item, order))
                 .toList();
 
@@ -208,7 +204,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public void cancelOrder(Long orderId, Long userId) {
-        Order order = orderLookupService.getOrderByIdAndUserId(orderId, userId);
+        Order order = orderLookupService.getOrderByIdAndUserIdForUpdate(orderId, userId);
 
         log.info("Cancelling order orderId={} userId={}", orderId, userId);
         validateOrderCanBeCancelled(order);
@@ -237,6 +233,7 @@ public class OrderServiceImpl implements OrderService {
 
         List<OrderItem> items = cart.getItems()
                 .stream()
+                .sorted(Comparator.comparing(item -> item.getProduct().getId()))
                 .map(item -> createOrderItem(item, order))
                 .toList();
 

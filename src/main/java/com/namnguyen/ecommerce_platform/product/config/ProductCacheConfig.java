@@ -13,7 +13,8 @@ import java.util.Map;
 @Component
 public class ProductCacheConfig implements CacheConfigProvider {
 
-    private static final Duration TTL = Duration.ofMinutes(10);
+    private static final Duration PRODUCT_TTL = Duration.ofMinutes(10);
+    private static final Duration PRODUCT_PAGES_TTL = Duration.ofMinutes(1);
 
     private final RedisCacheConfigFactory cacheConfigFactory;
 
@@ -27,13 +28,13 @@ public class ProductCacheConfig implements CacheConfigProvider {
                 CacheNames.PRODUCTS,
                 cacheConfigFactory.forType(
                         ProductResponse.class,
-                        TTL
+                        PRODUCT_TTL
                 ),
 
                 CacheNames.PRODUCT_PAGES,
                 cacheConfigFactory.forPage(
                         ProductResponse.class,
-                        TTL
+                        PRODUCT_PAGES_TTL
                 )
         );
     }
