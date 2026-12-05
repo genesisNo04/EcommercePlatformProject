@@ -33,3 +33,7 @@ build/
 
 ### VS Code ###
 .vscode/
+
+###Log
+logs/
+hs_err_pid*.log
