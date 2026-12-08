@@ -4,6 +4,7 @@ import com.namnguyen.ecommerce_platform.common.response.PageResponse;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderRequest;
 import com.namnguyen.ecommerce_platform.order.dto.OrderFilterRequest;
 import com.namnguyen.ecommerce_platform.order.dto.OrderResponse;
+import com.namnguyen.ecommerce_platform.order.entity.Order;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -18,4 +19,6 @@ public interface OrderService {
     PageResponse<OrderResponse> getOrders(Long userId, OrderFilterRequest request, Pageable pageable);
 
     void cancelOrder(Long orderId, Long userId);
+
+    void markAsPaid(Order order);
 }

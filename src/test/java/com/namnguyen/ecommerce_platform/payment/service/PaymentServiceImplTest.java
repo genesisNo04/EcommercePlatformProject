@@ -2,6 +2,7 @@ package com.namnguyen.ecommerce_platform.payment.service;
 
 import com.namnguyen.ecommerce_platform.common.exception.DuplicateResourceException;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
+import com.namnguyen.ecommerce_platform.order.service.OrderService;
 import com.namnguyen.ecommerce_platform.payment.exception.InvalidPaymentStateException;
 import com.namnguyen.ecommerce_platform.common.exception.NoResourceFoundException;
 import com.namnguyen.ecommerce_platform.order.entity.Order;
@@ -40,6 +41,10 @@ public class PaymentServiceImplTest {
 
     @Mock
     private PaymentLookupService paymentLookupService;
+
+    @Mock
+    private OrderService orderService;
+
 
     @InjectMocks
     private PaymentServiceImpl paymentService;
@@ -92,6 +97,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentRepository).existsByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentRepository);
     }
@@ -116,6 +122,7 @@ public class PaymentServiceImplTest {
         assertThat(ex.getMessage()).isEqualTo(orderNotFoundWithIdAndUserId(orderId, userId));
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoInteractions(paymentRepository);
     }
@@ -149,6 +156,7 @@ public class PaymentServiceImplTest {
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoInteractions(paymentRepository);
     }
@@ -185,6 +193,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentRepository).existsByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentRepository);
     }
@@ -228,6 +237,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserId(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -249,6 +259,7 @@ public class PaymentServiceImplTest {
         assertThat(ex.getMessage()).isEqualTo(orderNotFoundWithIdAndUserId(orderId, userId));
 
         verify(orderLookupService).getOrderByIdAndUserId(orderId, userId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoInteractions(paymentLookupService);
     }
@@ -283,6 +294,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserId(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -332,6 +344,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -381,6 +394,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -405,6 +419,7 @@ public class PaymentServiceImplTest {
         assertThat(ex.getMessage()).isEqualTo(orderNotFoundWithIdAndUserId(orderId, userId));
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoInteractions(paymentLookupService);
     }
@@ -442,6 +457,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -484,12 +500,13 @@ public class PaymentServiceImplTest {
         assertThat(paymentResponse.paymentMethod()).isEqualTo(paymentMethod);
         assertThat(paymentResponse.paymentStatus()).isEqualTo(confirmationStatus);
 
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
         assertThat(payment.getPaymentStatus()).isEqualTo(PaymentStatus.SUCCESS);
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verify(orderService).markAsPaid(order);
         verifyNoMoreInteractions(orderLookupService);
+        verifyNoMoreInteractions(orderService);
         verifyNoMoreInteractions(paymentLookupService);
     }
 
@@ -536,6 +553,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verify(orderService, never()).markAsPaid(any());
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -585,6 +603,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -607,6 +626,7 @@ public class PaymentServiceImplTest {
         assertThat(ex.getMessage()).isEqualTo(orderNotFoundWithIdAndUserId(orderId, userId));
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoInteractions(paymentLookupService);
     }
@@ -641,6 +661,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -687,6 +708,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }
@@ -733,6 +755,7 @@ public class PaymentServiceImplTest {
 
         verify(orderLookupService).getOrderByIdAndUserIdForUpdate(orderId, userId);
         verify(paymentLookupService).getPaymentByOrderId(orderId);
+        verifyNoInteractions(orderService);
         verifyNoMoreInteractions(orderLookupService);
         verifyNoMoreInteractions(paymentLookupService);
     }

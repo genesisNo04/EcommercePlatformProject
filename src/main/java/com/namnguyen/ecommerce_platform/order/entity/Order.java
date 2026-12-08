@@ -1,6 +1,8 @@
 package com.namnguyen.ecommerce_platform.order.entity;
 
 import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
+import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
+import com.namnguyen.ecommerce_platform.order.state.OrderStatusTransitions;
 import com.namnguyen.ecommerce_platform.payment.entity.Payment;
 import com.namnguyen.ecommerce_platform.user.entity.User;
 import jakarta.persistence.*;
@@ -10,7 +12,6 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 @Entity
 @Getter
@@ -39,7 +40,9 @@ public class Order {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private OrderStatus status;
+    @Setter(AccessLevel.NONE)
+    @Builder.Default
+    private OrderStatus status = OrderStatus.PENDING_PAYMENT;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
@@ -85,5 +88,16 @@ public class Order {
     public void removeOrderItem(OrderItem item) {
         this.getOrderItems().remove(item);
         item.setOrder(null);
+    }
+
+    public void transitionTo(OrderStatus nextStatus) {
+        OrderStatusTransitions.validate(this.status, nextStatus);
+        this.status = nextStatus;
+    }
+
+    public void requireStatus(OrderStatus expected, String message) {
+        if (this.status != expected) {
+            throw new InvalidOrderStateException(message);
+        }
     }
 }
