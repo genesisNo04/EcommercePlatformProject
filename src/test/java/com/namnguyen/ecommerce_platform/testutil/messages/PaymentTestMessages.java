@@ -12,7 +12,7 @@ public final class PaymentTestMessages {
             "Only pending payments can be confirmed.";
 
     public static final String ORDER_NOT_PENDING_PAYMENT =
-            "Payment cannot be submitted because this order is no longer pending.";
+            "Order is no longer pending payment.";
 
     public static final String INVALID_PAYMENT_STATUS =
             "Payment can only be confirmed as SUCCESS or FAILED.";

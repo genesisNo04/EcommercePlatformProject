@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.namnguyen.ecommerce_platform.payment.error.PaymentErrorMessages.*;
+import static com.namnguyen.ecommerce_platform.order.error.OrderErrorMessages.ORDER_NOT_PENDING_PAYMENT;
 
 @Slf4j
 @Service
