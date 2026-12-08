@@ -1,7 +1,7 @@
 package com.namnguyen.ecommerce_platform.payment.service;
 
 import com.namnguyen.ecommerce_platform.common.exception.DuplicateResourceException;
-import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
+import com.namnguyen.ecommerce_platform.order.service.OrderService;
 import com.namnguyen.ecommerce_platform.payment.exception.InvalidPaymentStateException;
 import com.namnguyen.ecommerce_platform.order.entity.Order;
 import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.namnguyen.ecommerce_platform.payment.error.PaymentErrorMessages.*;
+import static com.namnguyen.ecommerce_platform.order.error.OrderErrorMessages.ORDER_NOT_PENDING_PAYMENT;
 
 @Slf4j
 @Service
@@ -27,6 +28,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final PaymentRepository paymentRepository;
     private final OrderLookupService orderLookupService;
     private final PaymentLookupService paymentLookupService;
+    private final OrderService orderService;
 
     private void validatePaymentDoesNotExist(Long orderId) {
         if (paymentRepository.existsByOrderId(orderId)) {
@@ -84,9 +86,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         Order order = orderLookupService.getOrderByIdAndUserIdForUpdate(orderId, userId);
 
-        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            throw new InvalidOrderStateException(ORDER_NOT_PENDING_PAYMENT);
-        }
+        order.requireStatus(OrderStatus.PENDING_PAYMENT, ORDER_NOT_PENDING_PAYMENT);
 
         validatePaymentDoesNotExist(orderId);
 
@@ -120,9 +120,7 @@ public class PaymentServiceImpl implements PaymentService {
         Order order = orderLookupService.getOrderByIdAndUserIdForUpdate(orderId, userId);
         Payment payment = paymentLookupService.getPaymentByOrderId(order.getId());
 
-        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            throw new InvalidOrderStateException(ORDER_NOT_PENDING_PAYMENT);
-        }
+        order.requireStatus(OrderStatus.PENDING_PAYMENT, ORDER_NOT_PENDING_PAYMENT);
 
         if (payment.getPaymentStatus() != PaymentStatus.PENDING) {
             throw new InvalidPaymentStateException(PAYMENT_CANNOT_BE_CONFIRMED);
@@ -130,7 +128,7 @@ public class PaymentServiceImpl implements PaymentService {
 
         if (status == PaymentStatus.SUCCESS) {
             payment.setPaymentStatus(PaymentStatus.SUCCESS);
-            order.setStatus(OrderStatus.PAID);
+            orderService.markAsPaid(order);
         } else if (status == PaymentStatus.FAILED) {
             payment.setPaymentStatus(PaymentStatus.FAILED);
         } else {

@@ -1,5 +1,7 @@
 package com.namnguyen.ecommerce_platform.testutil.messages;
 
+import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
+
 public final class OrderTestMessages {
 
     public static final String ORDER_ITEM_PRODUCT_ID_IS_REQUIRED =
@@ -29,6 +31,9 @@ public final class OrderTestMessages {
     public static final String EMPTY_CART =
             "Cannot checkout an empty cart.";
 
+    public static final String ORDER_NOT_PENDING_PAYMENT =
+            "Order is no longer pending payment.";
+
     private OrderTestMessages() {}
 
     public static String orderNotFoundWithId(Long orderId) {
@@ -54,5 +59,9 @@ public final class OrderTestMessages {
 
     public static String cartNotFoundWithUserId(Long userId) {
         return "No cart for user with id: " + userId + ".";
+    }
+
+    public static String invalidOrderStatusTransition(OrderStatus from, OrderStatus to) {
+        return String.format("Cannot change order from %s to %s.", from, to);
     }
 }

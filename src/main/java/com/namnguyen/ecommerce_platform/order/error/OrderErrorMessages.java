@@ -1,5 +1,7 @@
 package com.namnguyen.ecommerce_platform.order.error;
 
+import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
+
 public final class OrderErrorMessages {
 
     public static final String ORDER_ITEM_PRODUCT_ID_IS_REQUIRED =
@@ -26,6 +28,9 @@ public final class OrderErrorMessages {
     public static final String ORDER_IS_EMPTY =
             "Order must contain at least one item.";
 
+    public static final String ORDER_NOT_PENDING_PAYMENT =
+            "Order is no longer pending payment.";
+
     public static final String ORDER_FAILED =
             "Please try again.";
 
@@ -38,5 +43,9 @@ public final class OrderErrorMessages {
     public static String orderNotFoundWithIdAndUserId(Long orderId, Long userId) {
         return  "No order found with id: " + orderId +
                 " for user id: " + userId + ".";
+    }
+
+    public static String invalidOrderStatusTransition(OrderStatus currentStatus, OrderStatus nextStatus) {
+        return String.format("Cannot change order from %s to %s.", currentStatus, nextStatus);
     }
 }

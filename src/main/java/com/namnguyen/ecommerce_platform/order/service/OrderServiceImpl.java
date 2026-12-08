@@ -5,7 +5,6 @@ import com.namnguyen.ecommerce_platform.cart.exception.InvalidCartStateException
 import com.namnguyen.ecommerce_platform.cart.service.CartLookupService;
 import com.namnguyen.ecommerce_platform.common.response.PageResponse;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderException;
-import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
 import com.namnguyen.ecommerce_platform.order.specifications.OrderSpecification;
 import com.namnguyen.ecommerce_platform.order.dto.*;
 import com.namnguyen.ecommerce_platform.order.entity.*;
@@ -13,17 +12,16 @@ import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
 import com.namnguyen.ecommerce_platform.order.mapper.OrderMapper;
 import com.namnguyen.ecommerce_platform.order.repository.OrderRepository;
 import com.namnguyen.ecommerce_platform.product.entity.Product;
-import com.namnguyen.ecommerce_platform.product.exception.InsufficientStockException;
 import com.namnguyen.ecommerce_platform.product.service.ProductLookupService;
 import com.namnguyen.ecommerce_platform.product.service.ProductStockService;
 import com.namnguyen.ecommerce_platform.user.entity.User;
 import com.namnguyen.ecommerce_platform.user.service.UserLookupService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -32,7 +30,6 @@ import java.util.List;
 
 import static com.namnguyen.ecommerce_platform.cart.error.CartErrorMessages.EMPTY_CART;
 import static com.namnguyen.ecommerce_platform.order.error.OrderErrorMessages.*;
-import static com.namnguyen.ecommerce_platform.product.error.ProductErrorMessages.insufficientStockForProduct;
 
 @Slf4j
 @Service
@@ -95,20 +92,6 @@ public class OrderServiceImpl implements OrderService {
                         item.getProduct(), item.getQuantity()));
     }
 
-    private void validateOrderCanBeCancelled(Order order) {
-        if (order.getStatus() == OrderStatus.DELIVERED) {
-            throw new InvalidOrderStateException(DELIVERED_ORDER_CANNOT_BE_CANCELLED);
-        }
-
-        if (order.getStatus() == OrderStatus.CANCELLED) {
-            throw new InvalidOrderStateException(ORDER_ALREADY_CANCELLED);
-        }
-
-        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            throw new InvalidOrderStateException(ORDER_CANNOT_BE_CANCELLED);
-        }
-    }
-
     private void validateCreateOrderRequest(CreateOrderRequest request) {
         if (request == null || request.items() == null || request.items().isEmpty()) {
             throw new InvalidOrderException(ORDER_IS_EMPTY);
@@ -137,7 +120,6 @@ public class OrderServiceImpl implements OrderService {
         User user = userLookupService.getUserById(userId);
 
         Order order = new Order();
-        order.setStatus(OrderStatus.PENDING_PAYMENT);
         order.setUser(user);
 
         List<OrderItem> items = request.items()
@@ -207,11 +189,9 @@ public class OrderServiceImpl implements OrderService {
         Order order = orderLookupService.getOrderByIdAndUserIdForUpdate(orderId, userId);
 
         log.info("Cancelling order orderId={} userId={}", orderId, userId);
-        validateOrderCanBeCancelled(order);
 
+        order.transitionTo(OrderStatus.CANCELLED);
         restoreStock(order);
-
-        order.setStatus(OrderStatus.CANCELLED);
 
         log.info("Order cancelled orderId={}", orderId);
     }
@@ -228,7 +208,6 @@ public class OrderServiceImpl implements OrderService {
         }
 
         Order order = new Order();
-        order.setStatus(OrderStatus.PENDING_PAYMENT);
         order.setUser(cart.getUser());
 
         List<OrderItem> items = cart.getItems()
@@ -247,5 +226,13 @@ public class OrderServiceImpl implements OrderService {
         log.info("Cart checked out userId={} orderId={}", userId, savedOrder.getId());
 
         return OrderMapper.toResponse(savedOrder);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markAsPaid(Order order) {
+        order.transitionTo(OrderStatus.PAID);
+
+        log.info("Order is paid orderId={}", order.getId());
     }
 }

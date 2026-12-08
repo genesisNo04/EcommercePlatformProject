@@ -58,3 +58,9 @@ Errors use one JSON format (`timestamp`, `status`, `error`, `message`, `uri`). C
 
 Organized by feature: `auth`, `product`, `cart`, `order`, `payment`, `user`, `admin`, `security`, plus `common` (caching, exceptions, logging, rate limiting).
 Database migrations live in `src/main/resources/db/migration`.
+
+## Limitation
+
+Paid orders can't be canceled; that needs a refund flow.
+
+Currently, if order is in pending payment, the stock is hold forever. Need to add time limit to cancel order if payment is  not made yet.
