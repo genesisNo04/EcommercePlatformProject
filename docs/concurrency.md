@@ -1,9 +1,21 @@
 # Concurrency & data integrity
 
 ## Summary
-A table: problem → technique → where it lives → test that proves it
+Every fix below is backed by an integration test against real PostgreSQL (and Redis, for caching) via Testcontainers.
 
-## 1. Overselling stock               → atomic conditional UPDATE
+| # | Problem | Technique | Where it lives | Proven by |
+|---|---------|-----------|----------------|-----------|
+| 1 | [Overselling stock](#1-overselling-stock--atomic-conditional-update) | Atomic conditional `UPDATE ... WHERE quantity >= :qty` | `ProductRepository.decreaseStock` | `concurrentOrders_shouldNeverOversell` |
+| 2 | [Double cancel](#2-double-cancel--select--for-update-on-the-order) | Pessimistic lock (`SELECT ... FOR UPDATE`) on the order | `OrderRepository.findWithLockByIdAndUserId` | `concurrentCancels_shouldRestoreStockOnlyOnce` |
+| 3 | [Pay vs cancel race](#3-pay-vs-cancel-race--same-order-lock-shared-by-both-paths) | Same order lock on every writing path | `OrderServiceImpl`, `PaymentServiceImpl` | `concurrentPayAndCancel_onlyOneWinsPerOrder` |
+| 4 | [Lost update on admin edits](#4-lost-update-on-admin-edits--version--version-in-the-api-409) | Optimistic locking (`@Version`), version sent by the client → 409 | `Product`, `ProductServiceImpl` | `putProduct_whenProductSoldAfterAdminLoadedIt_returnsConflict` |
+| 5 | [Deadlocks](#5-deadlocks-on-multi-item-orders--lock-rows-in-a-consistent-order-sort-by-id) | Lock rows in a consistent order (sort by product id) | `createOrder`, `checkoutCart`, `restoreStock` | `concurrentOrders_withOppositeItemOrder_shouldNotDeadlock` |
+| 6 | [Transient lock failures](#6-transient-lock-failures--bounded-retry-with-backoff-orderretryfacade) | Bounded retry with backoff + jitter, new transaction per attempt → 409 | `OrderRetryFacade` | `OrderRetryFacadeTest` |
+| 7 | [Duplicate submits](#7-duplicate-submits-payment-email--unique-constraints--23505--409) | Unique constraints; SQLState `23505` → 409 | `V1__init_schema.sql`, `GlobalExceptionHandler` | `concurrentOrders_submitPaymentMultipleTimes_shouldSuccessOnlyOnce`, `concurrentCreateUser_sameEmail_onlyOneSucceeds` |
+| 8 | [Stale cache](#8-stale-cache-after-a-sale--cacheevict--transactionaware--immediatewrites) | `@CacheEvict` after commit, synchronous Redis writes | `ProductStockService`, `RedisConfig` | `ProductCacheIntegrationTest` |
+| 9 | [Database safety net](#9-database-as-the-final-safety-net--flyway-check-quantity--0) | Flyway migrations, `CHECK (quantity >= 0)`, `ddl-auto=validate` | `db/migration/V1`, `V2` | `updateQuantity_toNegative_isRejectedByCheckConstraint` |
+
+## 1. Overselling stock → atomic conditional UPDATE
 **Problem.** Checkout read the product's stock, checked it in Java, then saved the new value (check-then-act). Concurrent requests all read the same stock before any of them wrote, so every one passed the check.
 
 **Evidence.** `OrderConcurrencyIntegrationTest.concurrentOrders_shouldNeverOversell`: 
@@ -25,14 +37,14 @@ and the service turns that into `InsufficientStockException`.
 
 **Why not `synchronized`?** It only works inside one JVM. With two app instances, each has its own lock. The database row is the one thing all instances share.
 
-## 2. Double cancel                   → SELECT ... FOR UPDATE on the order
+## 2. Double cancel → SELECT ... FOR UPDATE on the order
 
 **Problem.** Cancelling read the order, checked in Java that it was still cancellable, 
 then set it to `CANCELLED` and restocked its items. Concurrent cancels of the same order 
 all read the old status, all passed the check, and each one restocked the items again.
 
 **Evidence.** `OrderConcurrencyIntegrationTest.concurrentCancels_shouldRestoreStockOnlyOnce`:
-stocks 10, 1 order of 3 units (stock drop to 7), 10 threads cancel same order at once.
+stock of 10, one order of 3 units (stock drops to 7), 10 threads cancel the same order at once.
 
 - Before: several cancels succeeded and stock was restored more than once (ended above 10).
 - After: exactly 1 succeeded, 9 get `InvalidOrderStateException`, final stock is 10. (`@RepeatedTest(5)`, stable across runs.)
@@ -59,14 +71,16 @@ The first cancel locks the order row until its transaction commits. The others w
 
 Which side wins varies from run to run, so the test asserts invariants (rules that must always hold) instead of a fixed outcome.
 
-**Fix.** Every path that changes an order loads it through the same locked lookup from section 2 (`getOrderByIdAndUserIdForUpdate`): `cancelOrder`, `submitPayment`, `confirmPayment` and `updatePayment`. Whoever locks the order first wins; the other waits, then reads `PAID` or `CANCELLED` and is rejected with `InvalidOrderStateException`. Read-only `getPaymentByOrderId` keeps the plain lookup.
+**Fix.** Every path that changes an order loads it through the same locked lookup from section 2 (`getOrderByIdAndUserIdForUpdate`): `cancelOrder`, `submitPayment`, `confirmPayment` and `updatePayment`. 
+Whoever locks the order first wins; the other waits, then reads `PAID` or `CANCELLED` and is rejected with `InvalidOrderStateException`. Read-only `getPaymentByOrderId` keeps the plain lookup.
+Locks make requests take turns, and the state machine rejects whichever comes second (`CANCELLED → PAID` isn't allowed).
 
 **Why must both paths lock?** A row lock only makes others wait if they ask for it too. If cancel locked and confirm-payment did a plain read, the payment path would never wait, and the race would remain. A lock is a rule every writer has to follow.
 
-## 4. Lost update on admin edits      → @Version + version in the API (409)
+## 4. Lost update on admin edits → @Version + version in the API (409)
 
 **Problem.** An admin loads a product, edits it, and sends a PUT a few minutes later. 
-If a customer bought unit in between, the PUT, built from the old read, overwrote the quantity with stale value.
+If a customer bought units in between, the PUT, built from the old read, overwrote the quantity with a stale value.
 The sale silently disappeared.
 
 **Evidence.** `ProductIntegrationTest.putProduct_whenProductSoldAfterAdminLoadedIt_returnsConflict`: the admin GETs the product (version 0) and prepares a PUT; a customer then buys 3 units through the order API (version becomes 1); the admin sends the PUT with version 0.
@@ -88,14 +102,14 @@ private Long version;
 
 **Why not `SELECT ... FOR UPDATE`?** A row lock lasts one transaction, but this gap spans two HTTP requests and a human thinking in between. A lock can't stay open that long, and even if it could, every checkout would be blocked while an admin edits. A version check costs nothing until a real conflict happens.
 
-## 5. Deadlocks on multi-item orders  → lock rows in a consistent order (sort by id)
+## 5. Deadlocks on multi-item orders → lock rows in a consistent order (sort by id)
 
 **Problem.** Each stock `UPDATE` locks its product row, and the lock is held until the whole transaction commits. 
 An order for `[A, B]` locks A, then waits for B; an order for `[B, A]` at the same moment locks B, then waits for A. Neither can continue. 
 PostgreSQL detects the cycle after `deadlock_timeout` (1 s) and cancels one transaction with `40P01`, so that order fails.
 
 **Evidence.** `OrderConcurrencyIntegrationTest.concurrentOrders_withOppositeItemOrder_shouldNotDeadlock` 
-2 products with 1000 in stocks, 10 threads;
+2 products with 1000 in stock, 10 threads;
 20 concurrent orders of 10 units each, 10 as `[A, B]` and 10 as `[B, A]`.
 
 - Before: some orders failed with a deadlock error (`40P01`).
@@ -114,9 +128,9 @@ If every transaction takes locks in the same order (A before B), no cycle can fo
 
 **Why sort instead of retry?** Sorting prevents the deadlock; a retry only recovers after one has already cost a failed transaction and a one-second wait. The retry in section 6 remains as a safety net for lock failures that ordering can't prevent.
 
-## 6. Transient lock failures         → bounded retry with backoff (OrderRetryFacade)
+## 6. Transient lock failures → bounded retry with backoff (OrderRetryFacade)
 
-**Problem.** Lock ordering (section 5) prevents the deadlocks we can predict, but not every one (a future code path, locks across table, a manual script).
+**Problem.** Lock ordering (section 5) prevents the deadlocks we can predict, but not every one (a future code path, locks across tables, a manual script).
 When PostgreSQL cancels a transaction with a deadlock or lock failure, the order fails, even though running it again a moment later would succeed.
 
 **Evidence.** `OrderRetryFacadeTest`
@@ -149,28 +163,30 @@ private OrderResponse withRetry(Supplier<OrderResponse> action, Long userId) {
 **Design choices.**
 
 - **Only lock failures are retried.** They are temporary. Out-of-stock, validation and constraint errors (`23xxx`) give the same answer every time, so retrying would only add load or hide bugs.
-- **A separate bean, not a method inside `OrderServiceImpl`.** After a deadlock the transaction is already roll back, so each attempt needs a new one. The facade isn't transactional; every call into `orderService` goes through Spring's proxy and starts a fresh transaction. A retry inside the service would be self-call that skips the proxy.
+- **A separate bean, not a method inside `OrderServiceImpl`.** After a deadlock the transaction is already rolled back, so each attempt needs a new one. The facade isn't transactional; every call into `orderService` goes through Spring's proxy and starts a fresh transaction. A retry inside the service would be a self-call that skips the proxy.
 - **Bounded, with backoff and jitter.** At most 3 attempts, waiting a little longer each time plus a random delay, so requests that collided don't retry in lockstep and collide again. 
 
 ## 7. Duplicate submits (payment, email) → unique constraints + 23505 → 409
 
-**Problem.** User can try multiple time to submit payment, or register account with same email. Since no row has been created yet, we cannot lock the row.
+**Problem.** Double-clicks, client retries and multiple tabs send the same "create" request several times at once. Both cases are check-then-insert: each request checks "does it already exist?", sees no, and tries to insert. The unique constraints on `payments.order_id` and `users.email` already blocked the second insert, but the resulting `DataIntegrityViolationException` wasn't handled, so an ordinary double-click returned **500 Internal Server Error**.
 
-**Evidence.** 
+**Evidence.**
 
-`concurrentOrders_submitPaymentMultipleTimes_shouldSuccessOnlyOnce` 
-10 concurrent submit payment for 1 order
+`OrderConcurrencyIntegrationTest.concurrentOrders_submitPaymentMultipleTimes_shouldSuccessOnlyOnce`: 10 concurrent payment submits for one order.
 
-- Before: 1 order will have 10 payments
-- After: Only 1 submit is success, 9 failed with `DuplicateResourceException`
+- Before (without the order lock): 1 succeeded, the rest hit the unique constraint → 500.
+- After: 1 succeeds, 9 get `DuplicateResourceException` → 409.
 
-`UserConcurrencyIntegrationTest.concurrentCreateUser_sameEmail_onlyOneSucceeds`
-10 concurrent create users with same email address
+`UserConcurrencyIntegrationTest.concurrentCreateUser_sameEmail_onlyOneSucceeds`: 10 concurrent registrations with the same email.
 
-- Before: 10 users with same email is created
-- After: Only 1 user created success, 9 failed with `DuplicateResourceException`
+- Before: 1 succeeded; requests that got past the Java check failed in the database → 500.
+- After: 1 succeeds; the other 9 are rejected either by the Java check (`DuplicateResourceException`) or by the database (`DataIntegrityViolationException`), and both return 409. The test asserts the total, since which layer catches each request depends on timing.
 
-**Fix.** Add unique constrain for order_id in payment table, and email unique constraint in user table
+**Fix.**
+
+- **Payment: lock the order, keep the constraint.** `submitPayment` loads the order with `FOR UPDATE` (section 3), so submits for the same order run one at a time and the second sees the existing payment. `UNIQUE (order_id)` stays as the final guarantee.
+- **Registration: only the constraint can guarantee it.** The user doesn't exist yet, so there is no row to lock. `UNIQUE (email)` is the real protection; the Java check just gives a friendlier error in the common case.
+- **Map the database error to the right status.**
 
 ```java
 boolean isUniqueViolation = ex.getMostSpecificCause() instanceof SQLException sqlEx
@@ -181,7 +197,9 @@ if (!isUniqueViolation) {
 // unique violation → 409 RESOURCE_ALREADY_EXISTS
 ```
 
-## 8. Stale cache after a sale        → @CacheEvict + transactionAware + immediateWrites
+**Key point.** You can't lock a row that doesn't exist yet. To guarantee "only one" on insert, the database's unique constraint is the only real protection; application checks just make the common case friendlier.
+
+## 8. Stale cache after a sale → @CacheEvict + transactionAware + immediateWrites
 
 **Problem.** Product details are cached in Redis (10-minute TTL). Stock changes are native SQL updates, which bypass the cache, so after a sale or a cancel, `GET /products/{id}` kept returning the old quantity until the entry expired.
 
@@ -208,11 +226,11 @@ RedisCacheManager.builder(cacheWriter)
         .build();
 ```
 
-- **`transactionAware()`:** the evict runs after commit. Evicting earlier would let a concurrent read load the old value and put it back to the cache.
-- **`immediateWrites()`:** the eviction has finished before the method returns (see bellow)
-- **Product list pages aren't evicted** on every sale; that would empty the list cache constantly under load. They use 1-minute TTL instead, and checkout always recheck stock in database, so a slightly stale list can't cause an oversell.
+- **`transactionAware()`:** the evict runs after commit. Evicting earlier would let a concurrent read load the old value and put it back into the cache.
+- **`immediateWrites()`:** the eviction has finished before the method returns (see below)
+- **Product list pages aren't evicted** on every sale; that would empty the list cache constantly under load. They use a 1-minute TTL instead, and checkout always re-checks stock in database, so a slightly stale list can't cause an oversell.
 
-**Debugging note: async cache writes in the Spring Data Redis 4.** The first cache passed in IntelliJ but failed under maven, and adding debug output make it pass. 
+**Debugging note: async cache writes in the Spring Data Redis 4.** The first cache test passed in IntelliJ but failed under Maven, and adding debug output made it pass.
 That pointed to timing. With Lettuce, Spring Data Redis 4 performs `put`, `evict`, and `clear` asynchronously by default: the method returns before Redis has applied the writes. The assertion ran a few milliseconds after the put was sent and found nothing.
 A `Thread.sleep(200)` before assertion confirmed it. This isn't only a test problem: an async evict leaves a short window where a read right after a sale still hits the old entry. 
 `immediateWrites()` makes writes synchronous; the cost is one round trip (well under a millisecond). 
@@ -248,22 +266,6 @@ Each database records what it has applied (`flyway_schema_history`, with checksu
 and every environment (dev, tests, production) builds the same schema from the same files. `validate` stops the app at startup if an entity no longer matches the tables. 
 Tests run the real migrations on a fresh PostgreSQL, so the migrations themselves are tested on every build.
 
-## Summary
-Every fix below is backed by an integration test against real PostgreSQL (and Redis, for caching) via Testcontainers.
-
-| # | Problem | Technique | Where it lives | Proven by |
-|---|---------|-----------|----------------|-----------|
-| 1 | [Overselling stock](#1-overselling-stock--atomic-conditional-update) | Atomic conditional `UPDATE ... WHERE quantity >= :qty` | `ProductRepository.decreaseStock` | `concurrentOrders_shouldNeverOversell` |
-| 2 | [Double cancel](#2-double-cancel--select--for-update-on-the-order) | Pessimistic lock (`SELECT ... FOR UPDATE`) on the order | `OrderRepository.findWithLockByIdAndUserId` | `concurrentCancels_shouldRestoreStockOnlyOnce` |
-| 3 | [Pay vs cancel race](#3-pay-vs-cancel-race--same-order-lock-shared-by-both-paths) | Same order lock on every writing path | `OrderServiceImpl`, `PaymentServiceImpl` | `concurrentPayAndCancel_onlyOneWinsPerOrder` |
-| 4 | [Lost update on admin edits](#4-lost-update-on-admin-edits--version--version-in-the-api-409) | Optimistic locking (`@Version`), version sent by the client → 409 | `Product`, `ProductServiceImpl` | `putProduct_whenProductSoldAfterAdminLoadedIt_returnsConflict` |
-| 5 | [Deadlocks](#5-deadlocks-on-multi-item-orders--lock-rows-in-a-consistent-order-sort-by-id) | Lock rows in a consistent order (sort by product id) | `createOrder`, `checkoutCart`, `restoreStock` | `concurrentOrders_withOppositeItemOrder_shouldNotDeadlock` |
-| 6 | [Transient lock failures](#6-transient-lock-failures--bounded-retry-with-backoff-orderretryfacade) | Bounded retry with backoff + jitter, new transaction per attempt → 409 | `OrderRetryFacade` | `OrderRetryFacadeTest` |
-| 7 | [Duplicate submits](#7-duplicate-submits-payment-email--unique-constraints--23505--409) | Unique constraints; SQLState `23505` → 409 | `V1__init_schema.sql`, `GlobalExceptionHandler` | `concurrentOrders_submitPaymentMultipleTimes_shouldSuccessOnlyOnce`, `concurrentCreateUser_sameEmail_onlyOneSucceeds` |
-| 8 | [Stale cache](#8-stale-cache-after-a-sale--cacheevict--transactionaware--immediatewrites) | `@CacheEvict` after commit, synchronous Redis writes | `ProductStockService`, `RedisConfig` | `ProductCacheIntegrationTest` |
-| 9 | [Database safety net](#9-database-as-the-final-safety-net--flyway-check-quantity--0) | Flyway migrations, `CHECK (quantity >= 0)`, `ddl-auto=validate` | `db/migration/V1`, `V2` | `updateQuantity_toNegative_isRejectedByCheckConstraint` |
-
-
 ## Choosing a technique
 
 **Atomic conditional UPDATE.** Use it when the whole check and change fit in one SQL statement on one row: `UPDATE ... SET quantity = quantity - :qty WHERE id = :id AND quantity >= :qty`. There's no read-then-write gap at all, no lock held in Java, and no extra round trip, which makes it the fastest and simplest option. It doesn't fit multi-step logic, changes across several tables, or decisions that need values read first. Used for: stock decrement and restock (section 1).
@@ -279,7 +281,7 @@ Every fix below is backed by an integration test against real PostgreSQL (and Re
 - **Real infrastructure.** Integration tests run against PostgreSQL and Redis in Docker via Testcontainers, not H2 or mocks. The fixes depend on real database behavior (row locks, `FOR UPDATE`, re-checking `WHERE` after a wait, deadlock detection, SQLState codes) that an in-memory database or a mock wouldn't show. Each container starts empty, so Flyway applies every migration on each run, which tests the migrations too.
 - **Start gate.** Worker threads submit their requests and then wait on a shared `CountDownLatch`; one `countDown()` releases them all at once, so the requests really overlap instead of running one after another.
 - **No swallowed failures.** An exception in a worker thread doesn't fail a test on its own, so every `Future` is checked with `get()`, which rethrows it in the test thread. Expected rejections (like `InsufficientStockException`) are caught and counted inside the task; anything unexpected fails the test.
-- **Invariants, not fixed outcomes.** Which request wins changes from run to run, so tests assert rules that must always hold: `succeeded + rejected == total`, final stock = initial − (successful orders × quantity), no canceled order with a successful payment.
+- **Invariants, not fixed outcomes.** Which request wins changes from run to run, so tests assert rules that must always hold: `succeeded + rejected == total`, final stock = initial − (successful orders × quantity), no cancelled order with a successful payment.
 - **Repetition.** Concurrency tests are `@RepeatedTest(5)`, so a timing-dependent pass doesn't hide a race.
 - **Proving the test proves the fix.** For each fix, the fix was temporarily removed and the test was confirmed to fail (e.g. 20 orders on 5 units of stock; a cached 50 instead of 40), then the fix was restored.
 - **Unit tests where timing can't be controlled.** Retry behavior (`OrderRetryFacadeTest`) is tested with mocks that fail a set number of times, so "succeeds on attempt 3" and "gives up after 3" are deterministic.
@@ -288,9 +290,11 @@ Every fix below is backed by an integration test against real PostgreSQL (and Re
 
 - **Stock adjustments are absolute.** Admin PUT/PATCH sets `quantity` to a number; `@Version` makes that safe, but restocking really means "add 20". Next: a relative `POST /products/{id}/stock-adjustments` (`quantity = quantity + :delta`, no version needed), with PUT/PATCH no longer touching quantity, plus a `stock_movements` audit table (product, delta, reason, order, who, when) written in the same transaction, so `SUM(delta)` always equals current stock.
 - **Add-to-cart race.** Two concurrent "add item" requests for the same product in the same cart can create duplicate cart rows or lose a quantity increment (read-modify-write). Next: a unique constraint on `cart_items (cart_id, product_id)` and an upsert (`INSERT ... ON CONFLICT DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity`).
-- **Payment stays `PENDING` after its order is canceled.** Cancel updates the order and stock but leaves the payment record pending. Next: close the payment in the same transaction (e.g. a `CANCELLED` payment status, which needs a migration to update the enum `CHECK` constraint).
+- **Payment stays `PENDING` after its order is cancelled.** Cancel updates the order and stock but leaves the payment record pending. Next: close the payment in the same transaction (e.g. a `CANCELLED` payment status, which needs a migration to update the enum `CHECK` constraint).
 - **Restock can reactivate hidden products.** `increaseStock` sets `status = 'ACTIVE'` unconditionally, so cancelling an order for an `INACTIVE` or `DRAFT` product makes it visible again. Next: only switch between `OUT_OF_STOCK` and `ACTIVE`, and leave other statuses alone.
 - **Payment confirmation isn't idempotent.** Payment providers deliver callbacks at least once, so the same confirmation can arrive twice; today the second one is rejected as an invalid state. Next: store the provider's event id with a unique constraint and answer repeats with success instead of an error.
 - **Duplicate checkout on double-click.** Two identical `POST /orders` requests create two separate orders (both valid as far as the database is concerned), charging stock twice. Next: an `Idempotency-Key` header, stored with a unique constraint, so a repeated request returns the first order.
 - **Retry covers only order creation.** `OrderRetryFacade` wraps `createOrder` and `checkoutCart`; a lock failure in cancel or payment endpoints returns 409 without a retry. Acceptable for now (those calls are per-order and rarely contend); extend if logs show conflicts.
 - **Product list cache can be up to 1 minute stale.** A deliberate trade-off (see section 8): checkout always re-checks stock in the database, so it can't cause an oversell.
+- **Paid orders can't be cancelled.** That needs a refund flow, which isn't available yet.
+- **Unpaid orders keep stock reserved indefinitely.** A scheduled job should cancel orders left in PENDING_PAYMENT after a timeout.
