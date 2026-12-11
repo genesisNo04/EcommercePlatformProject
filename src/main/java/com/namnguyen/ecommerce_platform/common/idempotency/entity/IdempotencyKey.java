@@ -1,5 +1,6 @@
 package com.namnguyen.ecommerce_platform.common.idempotency.entity;
 
+import com.namnguyen.ecommerce_platform.common.idempotency.dto.IdempotencyRequest;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -40,9 +41,11 @@ public class IdempotencyKey {
     private String requestHash;
 
     @Column(name = "response_status")
+    @Setter(AccessLevel.NONE)
     private Integer responseStatus;
 
     @Column(name = "response_body")
+    @Setter(AccessLevel.NONE)
     private String responseBody;
 
     @Column(name = "created_at", nullable = false)
@@ -51,5 +54,20 @@ public class IdempotencyKey {
     @PrePersist
     public void prePersist() {
         createdAt = LocalDateTime.now();
+    }
+
+    public static IdempotencyKey claim(IdempotencyRequest idempotencyRequest) {
+        return IdempotencyKey
+                .builder()
+                .userId(idempotencyRequest.userId())
+                .endpoint(idempotencyRequest.endpoint())
+                .idempotencyKey(idempotencyRequest.idempotencyKey())
+                .requestHash(idempotencyRequest.requestHash())
+                .build();
+    }
+
+    public void complete(int responseStatus, String responseBody) {
+        this.responseStatus = responseStatus;
+        this.responseBody = responseBody;
     }
 }

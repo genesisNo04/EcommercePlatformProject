@@ -1,0 +1,77 @@
+package com.namnguyen.ecommerce_platform.unit.idempotencykey;
+
+import com.namnguyen.ecommerce_platform.common.idempotency.dto.IdempotencyRequest;
+import com.namnguyen.ecommerce_platform.common.idempotency.entity.IdempotencyKey;
+import com.namnguyen.ecommerce_platform.common.idempotency.repository.IdempotencyKeyRepository;
+import com.namnguyen.ecommerce_platform.common.idempotency.service.IdempotencyKeyServiceImpl;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.function.Supplier;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+public class IdempotencyKeyServiceImplTest {
+
+    record TestResponse(Long id, String name) {}
+
+    @Mock
+    private IdempotencyKeyRepository idempotencyKeyRepository;
+
+    private IdempotencyKeyServiceImpl idempotencyKeyService;
+
+    @Mock
+    private Supplier<TestResponse> action;
+
+    @BeforeEach
+    void setUp() {
+        idempotencyKeyService = new IdempotencyKeyServiceImpl(
+                idempotencyKeyRepository,
+                JsonMapper.builder().build());
+    }
+
+    @Test
+    void executeOnce_whenClaimSucceeds_storesResponseAndReturnsResult() {
+        Long userId = 1L;
+        Long responseId = 2L;
+        String idempotencyKey = "26a0d56c-c6aa-4852-8a08-863abdb8c2e3";
+        String endpoint = "POST /api/orders";
+        String requestHash = "testHash";
+        HttpStatus createStatus = HttpStatus.CREATED;
+        String name = "Testing";
+
+        TestResponse response = new TestResponse(responseId, name);
+        IdempotencyRequest idempotencyRequest = new IdempotencyRequest(userId, idempotencyKey, endpoint, requestHash);
+
+        when(action.get()).thenReturn(response);
+        when(idempotencyKeyRepository.saveAndFlush(any(IdempotencyKey.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TestResponse result = idempotencyKeyService.executeOnce(idempotencyRequest, createStatus, action);
+
+        assertThat(result).isSameAs(response);
+        verify(action).get();
+
+        ArgumentCaptor<IdempotencyKey> captor = ArgumentCaptor.forClass(IdempotencyKey.class);
+        verify(idempotencyKeyRepository).saveAndFlush(captor.capture());
+        IdempotencyKey saved = captor.getValue();
+
+        assertThat(saved.getUserId()).isEqualTo(userId);
+        assertThat(saved.getIdempotencyKey()).isEqualTo(idempotencyKey);
+        assertThat(saved.getEndpoint()).isEqualTo(endpoint);
+        assertThat(saved.getRequestHash()).isEqualTo(requestHash);
+
+        assertThat(saved.getResponseStatus()).isEqualTo(createStatus.value());
+        assertThat(saved.getResponseBody()).isEqualTo(String.format("{\"id\":%s,\"name\":\"%s\"}", responseId, name));
+        verifyNoMoreInteractions(idempotencyKeyRepository);
+    }
+
+}
