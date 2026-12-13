@@ -1,28 +1,29 @@
 package com.namnguyen.ecommerce_platform.common.idempotency.retryfacade;
 
-import lombok.RequiredArgsConstructor;
+import com.namnguyen.ecommerce_platform.common.idempotency.dto.IdempotencyRequest;
+import com.namnguyen.ecommerce_platform.common.idempotency.service.IdempotencyKeyService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import tools.jackson.databind.ObjectMapper;
 
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Supplier;
 
+@Slf4j
 @Component
-@RequiredArgsConstructor
 public class RetryFacade {
 
+    private IdempotencyKeyService idempotencyKeyService;
     private static final int MAX_ATTEMPTS = 3;
-    private final ObjectMapper objectMapper;
+    private final long baseDelayMs;
 
-    private String hashRequest(Object requestBody) {
-        byte[] bytes = objectMapper.writeValueAsBytes(requestBody);
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
+    public RetryFacade(IdempotencyKeyService idempotencyKeyService,
+                       @Value("${order.retry.base-delay-ms:50}") long baseDelayMs) {
+        this.idempotencyKeyService = idempotencyKeyService;
+        this.baseDelayMs = baseDelayMs;
     }
+
+
 }

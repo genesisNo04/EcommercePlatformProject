@@ -2,6 +2,8 @@ package com.namnguyen.ecommerce_platform.common.exception;
 
 import com.namnguyen.ecommerce_platform.cart.exception.InvalidCartStateException;
 import com.namnguyen.ecommerce_platform.cart.exception.InvalidQuantityException;
+import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyKeyMismatchException;
+import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyConflictException;
 import com.namnguyen.ecommerce_platform.common.response.ValidationErrorResponse;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderException;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
@@ -320,6 +322,36 @@ public class GlobalExceptionHandler {
                         status.value(),
                         status.getReasonPhrase(),
                         RESOURCE_ALREADY_EXISTS,
+                        request.getRequestURI()));
+    }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleIdempotencyConflictException(
+            IdempotencyConflictException ex, HttpServletRequest request) {
+
+        HttpStatus status = HttpStatus.CONFLICT;
+        logClientError(status, ex, request);
+        return ResponseEntity.status(status)
+                .body(new ApiErrorResponse(
+                        LocalDateTime.now(),
+                        status.value(),
+                        status.getReasonPhrase(),
+                        ex.getMessage(),
+                        request.getRequestURI()));
+    }
+
+    @ExceptionHandler(IdempotencyKeyMismatchException.class)
+    public ResponseEntity<ApiErrorResponse> handleIdempotencyKeyMismatchException(
+            IdempotencyKeyMismatchException ex, HttpServletRequest request) {
+
+        HttpStatus status = HttpStatus.UNPROCESSABLE_CONTENT;
+        logClientError(status, ex, request);
+        return ResponseEntity.status(status)
+                .body(new ApiErrorResponse(
+                        LocalDateTime.now(),
+                        status.value(),
+                        status.getReasonPhrase(),
+                        ex.getMessage(),
                         request.getRequestURI()));
     }
 
