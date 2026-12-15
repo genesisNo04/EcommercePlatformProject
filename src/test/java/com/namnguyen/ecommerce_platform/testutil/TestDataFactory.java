@@ -58,6 +58,7 @@
         public static final String VALID_UPDATE_PRODUCT_DESCRIPTION = "Test Product Description update";
         public static final BigDecimal VALID_UPDATE_PRODUCT_PRICE = BigDecimal.valueOf(20.99);
         public static final Integer VALID_UPDATE_PRODUCT_QUANTITY = 20;
+        public static final String VALID_IDEMPOTENCY_KEY = "idempotency_key";
 
         public static final String INVALID_ID = "test";
         public static final String INVALID_EMAIL = "testgmail.com";

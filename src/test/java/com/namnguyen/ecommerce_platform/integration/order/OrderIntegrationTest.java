@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
 
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
@@ -48,22 +49,23 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         MvcResult result = mockMvc.perform(post(ORDER_URI)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(createOrderRequest)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.orderId").exists())
-                .andExpect(jsonPath("$.userId").value(user.getId()))
-                .andExpect(jsonPath("$.items").isArray())
-                .andExpect(jsonPath("$.items", hasSize(1)))
-                .andExpect(jsonPath("$.items[0].productId").value(product.getId()))
-                .andExpect(jsonPath("$.items[0].productName").value(product.getName()))
-                .andExpect(jsonPath("$.items[0].quantity").value(boughtQuantity))
-                .andExpect(jsonPath("$.items[0].price").value(product.getPrice().doubleValue()))
-                .andExpect(jsonPath("$.total").value(subtotal.doubleValue()))
-                .andExpect(jsonPath("$.status").value(OrderStatus.PENDING_PAYMENT.name()))
-                .andExpect(jsonPath("$.createdAt").exists())
-                .andExpect(jsonPath("$.updatedAt").exists())
-                .andReturn();
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createOrderRequest)))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.orderId").exists())
+                        .andExpect(jsonPath("$.userId").value(user.getId()))
+                        .andExpect(jsonPath("$.items").isArray())
+                        .andExpect(jsonPath("$.items", hasSize(1)))
+                        .andExpect(jsonPath("$.items[0].productId").value(product.getId()))
+                        .andExpect(jsonPath("$.items[0].productName").value(product.getName()))
+                        .andExpect(jsonPath("$.items[0].quantity").value(boughtQuantity))
+                        .andExpect(jsonPath("$.items[0].price").value(product.getPrice().doubleValue()))
+                        .andExpect(jsonPath("$.total").value(subtotal.doubleValue()))
+                        .andExpect(jsonPath("$.status").value(OrderStatus.PENDING_PAYMENT.name()))
+                        .andExpect(jsonPath("$.createdAt").exists())
+                        .andExpect(jsonPath("$.updatedAt").exists())
+                        .andReturn();
 
         OrderResponse orderResponse = objectMapper.readValue(
                 result.getResponse().getContentAsString(),
@@ -91,6 +93,7 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         );
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -115,6 +118,7 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         );
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(createOrderRequest)))
                 .andExpect(status().isBadRequest())
@@ -134,6 +138,7 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         );
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -148,7 +153,8 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         User user = persistDefaultCustomer();
         authenticateUser(user.getId());
 
-        mockMvc.perform(post(ORDER_URI))
+        mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
                 .andExpect(jsonPath("$.fieldErrors.requestBody").value(invalidParameter("requestBody")));
@@ -191,6 +197,7 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest())
@@ -235,6 +242,7 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isNotFound());
@@ -546,6 +554,7 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
 
         MvcResult result = mockMvc.perform(
                         post(ORDER_URI)
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request))
                 )
@@ -600,6 +609,7 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
 
         MvcResult result = mockMvc.perform(
                         post(ORDER_URI)
+                                .header("Idempotency-Key", UUID.randomUUID().toString())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content(objectMapper.writeValueAsString(request))
                 )
@@ -827,7 +837,8 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
 
         authenticateUser(user.getId());
 
-        MvcResult result = mockMvc.perform(post(CHECKOUT_URI))
+        MvcResult result = mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderId").exists())
                 .andExpect(jsonPath("$.userId").value(user.getId()))
@@ -881,7 +892,8 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
 
         authenticateUser(user.getId());
 
-        MvcResult result = mockMvc.perform(post(CHECKOUT_URI))
+        MvcResult result = mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderId").exists())
                 .andExpect(jsonPath("$.userId").value(user.getId()))
@@ -948,7 +960,8 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
 
         authenticateUser(user.getId());
 
-        mockMvc.perform(post(CHECKOUT_URI))
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message")
                         .value(insufficientStock(secondProduct.getName())));
@@ -981,7 +994,8 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
 
         authenticateUser(user.getId());
 
-        mockMvc.perform(post(CHECKOUT_URI))
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(EMPTY_CART));
 

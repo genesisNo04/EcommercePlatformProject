@@ -8,7 +8,7 @@ import com.namnguyen.ecommerce_platform.common.exception.NoResourceFoundExceptio
 import com.namnguyen.ecommerce_platform.common.rate_limit.RateLimitService;
 import com.namnguyen.ecommerce_platform.order.dto.*;
 import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
-import com.namnguyen.ecommerce_platform.order.service.OrderRetryFacade;
+import com.namnguyen.ecommerce_platform.order.service.OrderFacade;
 import com.namnguyen.ecommerce_platform.order.service.OrderService;
 import com.namnguyen.ecommerce_platform.security.jwt.JwtService;
 import com.namnguyen.ecommerce_platform.security.user.CustomUserDetailsService;
@@ -68,7 +68,7 @@ public class OrderControllerTest {
     private RateLimitService rateLimitService;
 
     @MockitoBean
-    private OrderRetryFacade orderRetryFacade;
+    private OrderFacade orderFacade;
 
     @AfterEach
     void clearContext() {
@@ -126,7 +126,7 @@ public class OrderControllerTest {
 
         authenticateUser(userId);
 
-        when(orderRetryFacade.createOrder(orderRequest, userId)).thenReturn(orderResponse);
+        when(orderFacade.createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY)).thenReturn(orderResponse);
 
         mockMvc.perform(post(ORDER_URI)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -149,8 +149,8 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.createdAt").exists())
                 .andExpect(jsonPath("$.updatedAt").exists());
 
-        verify(orderRetryFacade).createOrder(orderRequest, userId);
-        verifyNoMoreInteractions(orderRetryFacade);
+        verify(orderFacade).createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
     }
 
     @Test
@@ -178,7 +178,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.uri").value(ORDER_URI))
                 .andExpect(jsonPath("$.fieldErrors['items[0].productId']", containsInAnyOrder(ORDER_ITEM_PRODUCT_ID_IS_REQUIRED)));
 
-        verifyNoInteractions(orderRetryFacade);
+        verifyNoInteractions(orderFacade);
     }
 
     @Test
@@ -208,7 +208,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.fieldErrors['items[0].quantity']",
                         containsInAnyOrder(ORDER_ITEM_QUANTITY_IS_INVALID)));
 
-        verifyNoInteractions(orderRetryFacade);
+        verifyNoInteractions(orderFacade);
     }
 
     @Test
@@ -224,7 +224,7 @@ public class OrderControllerTest {
 
         CreateOrderRequest orderRequest = new CreateOrderRequest(List.of(orderItemRequest));
 
-        when(orderRetryFacade.createOrder(orderRequest, userId))
+        when(orderFacade.createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY))
                 .thenThrow(new NoResourceFoundException(productNotFoundWithId(productId)));
 
         authenticateUser(userId);
@@ -239,8 +239,8 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.message").value(productNotFoundWithId(productId)))
                 .andExpect(jsonPath("$.uri").value(ORDER_URI));
 
-        verify(orderRetryFacade).createOrder(orderRequest, userId);
-        verifyNoMoreInteractions(orderRetryFacade);
+        verify(orderFacade).createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
     }
 
     @Test
@@ -269,7 +269,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.fieldErrors['items[0].quantity']",
                         containsInAnyOrder(ORDER_ITEM_QUANTITY_IS_REQUIRED)));
 
-        verifyNoInteractions(orderRetryFacade);
+        verifyNoInteractions(orderFacade);
     }
 
     @Test
@@ -299,7 +299,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.fieldErrors['items[0].quantity']",
                         containsInAnyOrder(ORDER_ITEM_QUANTITY_IS_INVALID)));
 
-        verifyNoInteractions(orderRetryFacade);
+        verifyNoInteractions(orderFacade);
     }
 
     @Test
@@ -322,7 +322,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.fieldErrors.items",
                         containsInAnyOrder(ORDER_IS_EMPTY)));
 
-        verifyNoInteractions(orderRetryFacade);
+        verifyNoInteractions(orderFacade);
     }
 
     @Test
@@ -345,7 +345,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.fieldErrors.items",
                         containsInAnyOrder(ORDER_IS_EMPTY)));
 
-        verifyNoInteractions(orderRetryFacade);
+        verifyNoInteractions(orderFacade);
     }
 
     @Test
@@ -375,7 +375,7 @@ public class OrderControllerTest {
 
                 ));
 
-        verifyNoInteractions(orderRetryFacade);
+        verifyNoInteractions(orderFacade);
     }
 
     @Test
@@ -384,7 +384,7 @@ public class OrderControllerTest {
         CreateOrderRequest orderRequest = new CreateOrderRequest(
                 List.of(new CreateOrderItemRequest(2L, 1)));
 
-        when(orderRetryFacade.createOrder(orderRequest, userId))
+        when(orderFacade.createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY))
                 .thenThrow(new CannotAcquireLockException("deadlock detected"));
 
         authenticateUser(userId);
@@ -399,8 +399,8 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.message").value(REQUEST_CONFLICT_TRY_AGAIN))
                 .andExpect(jsonPath("$.uri").value(ORDER_URI));
 
-        verify(orderRetryFacade).createOrder(orderRequest, userId);
-        verifyNoMoreInteractions(orderRetryFacade);
+        verify(orderFacade).createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
     }
 
     @Test
@@ -998,7 +998,7 @@ public class OrderControllerTest {
                 LocalDateTime.now()
         );
 
-        when(orderRetryFacade.checkoutCart(userId)).thenReturn(orderResponse);
+        when(orderFacade.checkoutCart(userId, VALID_IDEMPOTENCY_KEY)).thenReturn(orderResponse);
 
         authenticateUser(userId);
 
@@ -1021,8 +1021,8 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.createdAt").exists())
                 .andExpect(jsonPath("$.updatedAt").exists());
 
-        verify(orderRetryFacade).checkoutCart(userId);
-        verifyNoMoreInteractions(orderRetryFacade);
+        verify(orderFacade).checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
     }
 
     @Test
@@ -1030,7 +1030,7 @@ public class OrderControllerTest {
         Long userId = 1L;
 
         doThrow(new InvalidCartStateException(EMPTY_CART))
-                .when(orderRetryFacade).checkoutCart(userId);
+                .when(orderFacade).checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
 
         authenticateUser(userId);
 
@@ -1043,7 +1043,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.uri").value(CHECKOUT_URI));
 
 
-        verify(orderRetryFacade).checkoutCart(userId);
-        verifyNoMoreInteractions(orderRetryFacade);
+        verify(orderFacade).checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
     }
 }

@@ -4,12 +4,13 @@ import com.namnguyen.ecommerce_platform.common.response.PageResponse;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderRequest;
 import com.namnguyen.ecommerce_platform.order.dto.OrderFilterRequest;
 import com.namnguyen.ecommerce_platform.order.dto.OrderResponse;
-import com.namnguyen.ecommerce_platform.order.service.OrderRetryFacade;
+import com.namnguyen.ecommerce_platform.order.service.OrderFacade;
 import com.namnguyen.ecommerce_platform.order.service.OrderService;
 import com.namnguyen.ecommerce_platform.security.user.CustomUserDetails;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -24,15 +25,16 @@ import org.springframework.web.bind.annotation.*;
 public class OrderController {
 
     private final OrderService orderService;
-    private final OrderRetryFacade orderRetryFacade;
+    private final OrderFacade orderFacade;
 
     @PostMapping
     public ResponseEntity<OrderResponse> createOrder(
             @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 255) String idempotencyKey,
             @Valid @RequestBody CreateOrderRequest request
             ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(orderRetryFacade.createOrder(request, userDetails.getUserId()));
+                .body(orderFacade.createOrder(request, userDetails.getUserId(), idempotencyKey));
     }
 
     @GetMapping
@@ -62,9 +64,10 @@ public class OrderController {
 
     @PostMapping("/checkout")
     public ResponseEntity<OrderResponse> checkoutCart(
+            @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 255) String idempotencyKey,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(orderRetryFacade.checkoutCart(userDetails.getUserId()));
+                .body(orderFacade.checkoutCart(userDetails.getUserId(), idempotencyKey));
     }
 }

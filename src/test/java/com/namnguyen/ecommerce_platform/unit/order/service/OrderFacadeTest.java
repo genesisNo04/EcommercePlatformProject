@@ -1,9 +1,11 @@
 package com.namnguyen.ecommerce_platform.unit.order.service;
 
+import com.namnguyen.ecommerce_platform.common.idempotency.helper.RequestHasher;
+import com.namnguyen.ecommerce_platform.common.idempotency.service.IdempotencyExecutor;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderRequest;
 import com.namnguyen.ecommerce_platform.order.dto.OrderResponse;
 import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
-import com.namnguyen.ecommerce_platform.order.service.OrderRetryFacade;
+import com.namnguyen.ecommerce_platform.order.service.OrderFacade;
 import com.namnguyen.ecommerce_platform.order.service.OrderService;
 import com.namnguyen.ecommerce_platform.product.exception.InsufficientStockException;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,12 +21,13 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static com.namnguyen.ecommerce_platform.product.error.ProductErrorMessages.insufficientStockForProduct;
+import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.VALID_IDEMPOTENCY_KEY;
 import static org.assertj.core.api.Assertions.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
-public class OrderRetryFacadeTest {
+public class OrderFacadeTest {
 
     private static final String DEAD_LOCK_DETECTED =
             "deadlock detected";
@@ -32,11 +35,17 @@ public class OrderRetryFacadeTest {
     @Mock
     private OrderService orderService;
 
-    private OrderRetryFacade orderRetryFacade;
+    @Mock
+    private RequestHasher requestHasher;
+
+    @Mock
+    private IdempotencyExecutor idempotencyExecutor;
+
+    private OrderFacade orderFacade;
 
     @BeforeEach
     void setUp() {
-        orderRetryFacade = new OrderRetryFacade(orderService, 0);
+        orderFacade = new OrderFacade(orderService, idempotencyExecutor,requestHasher, 0);
     }
 
     @Test
@@ -60,7 +69,7 @@ public class OrderRetryFacadeTest {
 
         when(orderService.createOrder(createOrderRequest, userId)).thenThrow(lockEx).thenThrow(lockEx).thenReturn(orderResponse);
 
-        OrderResponse result = orderRetryFacade.createOrder(createOrderRequest, userId);
+        OrderResponse result = orderFacade.createOrder(createOrderRequest, userId, VALID_IDEMPOTENCY_KEY);
 
         assertThat(result).isSameAs(orderResponse);
         verify(orderService, times(3)).createOrder(createOrderRequest, userId);
@@ -85,7 +94,7 @@ public class OrderRetryFacadeTest {
 
         when(orderService.checkoutCart(userId)).thenThrow(lockEx).thenThrow(lockEx).thenReturn(orderResponse);
 
-        OrderResponse result = orderRetryFacade.checkoutCart(userId);
+        OrderResponse result = orderFacade.checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
 
         assertThat(result).isSameAs(orderResponse);
         verify(orderService, times(3)).checkoutCart(userId);
@@ -101,7 +110,7 @@ public class OrderRetryFacadeTest {
 
         PessimisticLockingFailureException ex = assertThrows(
                 PessimisticLockingFailureException.class,
-                () -> orderRetryFacade.checkoutCart(userId));
+                () -> orderFacade.checkoutCart(userId, VALID_IDEMPOTENCY_KEY));
 
         assertThat(ex).isSameAs(lockEx);
         verify(orderService, times(3)).checkoutCart(userId);
@@ -116,7 +125,7 @@ public class OrderRetryFacadeTest {
 
         InsufficientStockException ex = assertThrows(
                 InsufficientStockException.class,
-                () -> orderRetryFacade.checkoutCart(userId)
+                () -> orderFacade.checkoutCart(userId, VALID_IDEMPOTENCY_KEY)
         );
 
         assertThat(ex.getMessage()).isEqualTo(insufficientStockForProduct(productName));
