@@ -33,6 +33,8 @@ import tools.jackson.databind.exc.InvalidFormatException;
 
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -221,16 +223,17 @@ public class GlobalExceptionHandler {
 
         logClientError(status, ex, request);
 
-        Map<String, List<String>> fieldErrors = ex.getParameterValidationResults()
-                .stream()
-                .collect(Collectors.toMap(
-                        result -> result.getMethodParameter().getParameterName(),
-                        result -> result.getResolvableErrors()
-                                .stream()
-                                .map(error -> invalidParameter(result.getMethodParameter().getParameterName()))
-                                .toList(),
-                        (existing, replacement) -> existing
-                ));
+        Map<String, List<String>> fieldErrors = new LinkedHashMap<>();
+
+        ex.getBeanResults().forEach(beanResult ->
+                beanResult.getFieldErrors().forEach(fieldError ->
+                        fieldErrors.computeIfAbsent(fieldError.getField(), k -> new ArrayList<>())
+                                .add(fieldError.getDefaultMessage())));
+
+        ex.getValueResults().forEach(valueResult -> {
+            String name = valueResult.getMethodParameter().getParameterName();
+            fieldErrors.computeIfAbsent(name, k -> new ArrayList<>()).add(invalidParameter(name));
+        });
 
         return ResponseEntity.status(status)
                 .body(new ValidationErrorResponse(

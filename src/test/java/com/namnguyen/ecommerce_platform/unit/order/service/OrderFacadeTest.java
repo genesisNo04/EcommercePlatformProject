@@ -19,6 +19,7 @@ import org.springframework.dao.PessimisticLockingFailureException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Supplier;
 
 import static com.namnguyen.ecommerce_platform.product.error.ProductErrorMessages.insufficientStockForProduct;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.VALID_IDEMPOTENCY_KEY;
@@ -69,6 +70,9 @@ public class OrderFacadeTest {
 
         when(orderService.createOrder(createOrderRequest, userId)).thenThrow(lockEx).thenThrow(lockEx).thenReturn(orderResponse);
 
+        when(idempotencyExecutor.execute(any(), any(), any(), any()))
+                .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(3)).get());
+
         OrderResponse result = orderFacade.createOrder(createOrderRequest, userId, VALID_IDEMPOTENCY_KEY);
 
         assertThat(result).isSameAs(orderResponse);
@@ -94,6 +98,9 @@ public class OrderFacadeTest {
 
         when(orderService.checkoutCart(userId)).thenThrow(lockEx).thenThrow(lockEx).thenReturn(orderResponse);
 
+        when(idempotencyExecutor.execute(any(), any(), any(), any()))
+                .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(3)).get());
+
         OrderResponse result = orderFacade.checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
 
         assertThat(result).isSameAs(orderResponse);
@@ -107,6 +114,9 @@ public class OrderFacadeTest {
         CannotAcquireLockException lockEx = new CannotAcquireLockException(DEAD_LOCK_DETECTED);
 
         when(orderService.checkoutCart(userId)).thenThrow(lockEx);
+
+        when(idempotencyExecutor.execute(any(), any(), any(), any()))
+                .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(3)).get());
 
         PessimisticLockingFailureException ex = assertThrows(
                 PessimisticLockingFailureException.class,
@@ -122,6 +132,9 @@ public class OrderFacadeTest {
         String productName = "Test product";
 
         when(orderService.checkoutCart(userId)).thenThrow(new InsufficientStockException(insufficientStockForProduct(productName)));
+
+        when(idempotencyExecutor.execute(any(), any(), any(), any()))
+                .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(3)).get());
 
         InsufficientStockException ex = assertThrows(
                 InsufficientStockException.class,

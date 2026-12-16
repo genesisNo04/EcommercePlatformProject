@@ -29,6 +29,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 
 import static com.namnguyen.ecommerce_platform.common.exception.error.ExceptionErrorMessages.REQUEST_CONFLICT_TRY_AGAIN;
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
@@ -129,8 +130,9 @@ public class OrderControllerTest {
         when(orderFacade.createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY)).thenReturn(orderResponse);
 
         mockMvc.perform(post(ORDER_URI)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(orderRequest)))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderId").value(orderId))
                 .andExpect(jsonPath("$.userId").value(userId))
@@ -168,6 +170,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isBadRequest())
@@ -197,6 +200,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isBadRequest())
@@ -230,6 +234,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isNotFound())
@@ -258,6 +263,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isBadRequest())
@@ -288,6 +294,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isBadRequest())
@@ -311,6 +318,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isBadRequest())
@@ -334,6 +342,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isBadRequest())
@@ -362,6 +371,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isBadRequest())
@@ -390,6 +400,7 @@ public class OrderControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isConflict())
@@ -1002,7 +1013,8 @@ public class OrderControllerTest {
 
         authenticateUser(userId);
 
-        mockMvc.perform(post(CHECKOUT_URI))
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderId").value(orderId))
                 .andExpect(jsonPath("$.userId").value(userId))
@@ -1034,7 +1046,8 @@ public class OrderControllerTest {
 
         authenticateUser(userId);
 
-        mockMvc.perform(post(CHECKOUT_URI))
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.timestamp").exists())
                 .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))

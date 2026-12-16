@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
 
 import static com.namnguyen.ecommerce_platform.product.error.ProductErrorMessages.PRODUCT_HAS_BEEN_MODIFIED;
 import static com.namnguyen.ecommerce_platform.product.error.ProductErrorMessages.PRODUCT_VERSION_IS_REQUIRED;
@@ -638,6 +639,7 @@ public class ProductIntegrationTest extends BaseIntegrationTest {
         CreateOrderRequest order = new CreateOrderRequest(
                 List.of(createOrderItemRequest(product.getId(), requestQuantity)));
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(order)))
                 .andExpect(status().isCreated());
