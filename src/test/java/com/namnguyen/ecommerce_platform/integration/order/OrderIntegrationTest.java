@@ -1,6 +1,7 @@
 package com.namnguyen.ecommerce_platform.integration.order;
 
 import com.namnguyen.ecommerce_platform.cart.entity.Cart;
+import com.namnguyen.ecommerce_platform.cart.entity.CartItem;
 import com.namnguyen.ecommerce_platform.integration.BaseIntegrationTest;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderItemRequest;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderRequest;
@@ -12,6 +13,7 @@ import com.namnguyen.ecommerce_platform.product.enums.ProductStatus;
 import com.namnguyen.ecommerce_platform.user.entity.User;
 import com.namnguyen.ecommerce_platform.user.enums.Role;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -23,6 +25,7 @@ import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.VALIDATION_FAILED;
 import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.invalidParameter;
+import static com.namnguyen.ecommerce_platform.testutil.messages.IdempotencyKeyMessages.IDEMPOTENCY_KEY_REUSED;
 import static com.namnguyen.ecommerce_platform.testutil.messages.OrderTestMessages.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
@@ -81,6 +84,110 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
         Product savedProduct = productRepository.findById(product.getId()).orElseThrow();
 
         assertThat(savedProduct.getQuantity()).isEqualTo(originalQuantity - boughtQuantity);
+    }
+
+    @Test
+    void createOrder_withSameIdempotencyKeyTwice_replaysFirstResponse() throws Exception {
+        User user = persistDefaultCustomer();
+        Product product = persistDefaultProduct();
+        int originalQuantity = product.getQuantity();
+        int boughtQuantity = 10;
+
+        CreateOrderItemRequest itemRequest = createOrderItemRequest(product.getId(), boughtQuantity);
+
+        CreateOrderRequest createOrderRequest = new CreateOrderRequest(
+                List.of(itemRequest)
+        );
+        String body = objectMapper.writeValueAsString(createOrderRequest);
+
+        authenticateUser(user.getId());
+
+        MvcResult firstResult = mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        MvcResult secondResult = mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        OrderResponse firstOrderResponse = objectMapper.readValue(
+                firstResult.getResponse().getContentAsString(),
+                OrderResponse.class
+        );
+
+        OrderResponse secondOrderResponse = objectMapper.readValue(
+                secondResult.getResponse().getContentAsString(),
+                OrderResponse.class
+        );
+
+        assertThat(secondOrderResponse.orderId()).isEqualTo(firstOrderResponse.orderId());
+        assertThat(orderRepository.count()).isEqualTo(1);
+
+        Product savedProduct = productRepository.findById(product.getId()).orElseThrow();
+        assertThat(savedProduct.getQuantity()).isEqualTo(originalQuantity - boughtQuantity);
+    }
+
+    @Test
+    void createOrder_withSameKeyDifferentBody_returnsUnprocessableContent() throws Exception {
+        User user = persistDefaultCustomer();
+        Product firstProduct = persistDefaultProduct();
+        Product secondProduct = persistProduct(
+                "Test product",
+                "Product description",
+                BigDecimal.valueOf(29.33),
+                1000,
+                ProductStatus.ACTIVE
+        );
+
+        int firstOriginalQuantity = firstProduct.getQuantity();
+        int secondOriginalQuantity = secondProduct.getQuantity();
+        int boughtQuantity = 10;
+
+        CreateOrderItemRequest firstItemRequest = createOrderItemRequest(firstProduct.getId(), boughtQuantity);
+        CreateOrderItemRequest secondItemRequest = createOrderItemRequest(secondProduct.getId(), boughtQuantity);
+
+        CreateOrderRequest firstCreateOrderRequest = new CreateOrderRequest(
+                List.of(firstItemRequest)
+        );
+
+        CreateOrderRequest secondCreateOrderRequest = new CreateOrderRequest(
+                List.of(secondItemRequest)
+        );
+        String firstBody = objectMapper.writeValueAsString(firstCreateOrderRequest);
+        String secondBody = objectMapper.writeValueAsString(secondCreateOrderRequest);
+
+        authenticateUser(user.getId());
+
+        mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(firstBody))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(secondBody))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.UNPROCESSABLE_CONTENT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.UNPROCESSABLE_CONTENT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(IDEMPOTENCY_KEY_REUSED))
+                .andExpect(jsonPath("$.uri").value(ORDER_URI));
+
+        assertThat(orderRepository.count()).isEqualTo(1);
+
+        Product firstSavedProduct = productRepository.findById(firstProduct.getId()).orElseThrow();
+        assertThat(firstSavedProduct.getQuantity()).isEqualTo(firstOriginalQuantity - boughtQuantity);
+
+        Product secondSavedProduct = productRepository.findById(secondProduct.getId()).orElseThrow();
+        assertThat(secondSavedProduct.getQuantity()).isEqualTo(secondOriginalQuantity);
     }
 
     @Test
@@ -876,6 +983,160 @@ public class OrderIntegrationTest extends BaseIntegrationTest {
                 .isEqualTo(originalProductQuantity - quantity);
 
         assertThat(cartItemRepository.findAll()).isEmpty();
+    }
+
+    @Test
+    void checkoutCart_withSameIdempotencyKeyTwice_replaysFirstResponse() throws Exception {
+        User user = persistDefaultCustomer();
+        Product product = persistDefaultProduct();
+        int quantity = 2;
+        int originalProductQuantity = product.getQuantity();
+
+        Cart cart = persistCart(user);
+        persistCartItem(cart, product, quantity);
+
+        authenticateUser(user.getId());
+
+        MvcResult firstResult = mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        MvcResult secondResult = mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        OrderResponse firstOrderResponse = objectMapper.readValue(
+                firstResult.getResponse().getContentAsString(),
+                OrderResponse.class
+        );
+
+        OrderResponse secondOrderResponse = objectMapper.readValue(
+                secondResult.getResponse().getContentAsString(),
+                OrderResponse.class
+        );
+
+        assertThat(cartItemRepository.count()).isZero();
+
+        assertThat(secondOrderResponse.orderId()).isEqualTo(firstOrderResponse.orderId());
+        assertThat(orderRepository.count()).isEqualTo(1);
+
+        Product savedProduct = productRepository.findById(product.getId()).orElseThrow();
+        assertThat(savedProduct.getQuantity()).isEqualTo(originalProductQuantity - quantity);
+    }
+
+    @Test
+    void checkoutCart_withSameKeyAfterCartChanged_replaysFirstResponse() throws Exception {
+        User user = persistDefaultCustomer();
+        Product firstProduct = persistDefaultProduct();
+        Product secondProduct = persistProduct(
+                "Test product",
+                "Product description",
+                BigDecimal.valueOf(29.33),
+                1000,
+                ProductStatus.ACTIVE
+        );
+
+        int quantity = 2;
+        int firstOriginalProductQuantity = firstProduct.getQuantity();
+        int secondOriginalProductQuantity = secondProduct.getQuantity();
+
+        Cart cart = persistCart(user);
+        persistCartItem(cart, firstProduct, quantity);
+
+        authenticateUser(user.getId());
+
+        MvcResult firstResult = mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        persistCartItem(cart, secondProduct, quantity);
+
+        MvcResult secondResult = mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        OrderResponse firstOrderResponse = objectMapper.readValue(
+                firstResult.getResponse().getContentAsString(),
+                OrderResponse.class
+        );
+
+        OrderResponse secondOrderResponse = objectMapper.readValue(
+                secondResult.getResponse().getContentAsString(),
+                OrderResponse.class
+        );
+
+        List<CartItem> remaining = cartItemRepository.findAll();
+        assertThat(remaining).hasSize(1);
+        assertThat(remaining.getFirst().getProduct().getId()).isEqualTo(secondProduct.getId());
+
+        assertThat(secondOrderResponse.orderId()).isEqualTo(firstOrderResponse.orderId());
+        assertThat(orderRepository.count()).isEqualTo(1);
+
+        Product firstSavedProduct = productRepository.findById(firstProduct.getId()).orElseThrow();
+        assertThat(firstSavedProduct.getQuantity()).isEqualTo(firstOriginalProductQuantity - quantity);
+
+        Product secondSavedProduct = productRepository.findById(secondProduct.getId()).orElseThrow();
+        assertThat(secondSavedProduct.getQuantity()).isEqualTo(secondOriginalProductQuantity);
+    }
+
+    @Test
+    void checkoutCart_withKeyUsedForCreateOrder_returnsUnprocessableContent() throws Exception {
+        User user = persistDefaultCustomer();
+        Product firstProduct = persistDefaultProduct();
+        Product secondProduct = persistProduct(
+                "Test product",
+                "Product description",
+                BigDecimal.valueOf(29.33),
+                1000,
+                ProductStatus.ACTIVE
+        );
+
+        int quantity = 2;
+        int firstOriginalProductQuantity = firstProduct.getQuantity();
+        int secondOriginalProductQuantity = secondProduct.getQuantity();
+
+        Cart cart = persistCart(user);
+        persistCartItem(cart, secondProduct, quantity);
+
+        CreateOrderItemRequest itemRequest = createOrderItemRequest(firstProduct.getId(), quantity);
+
+        CreateOrderRequest createOrderRequest = new CreateOrderRequest(
+                List.of(itemRequest)
+        );
+        String body = objectMapper.writeValueAsString(createOrderRequest);
+
+        authenticateUser(user.getId());
+
+        mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.UNPROCESSABLE_CONTENT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.UNPROCESSABLE_CONTENT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(IDEMPOTENCY_KEY_REUSED))
+                .andExpect(jsonPath("$.uri").value(CHECKOUT_URI));
+
+        List<CartItem> remaining = cartItemRepository.findAll();
+        assertThat(remaining).hasSize(1);
+        assertThat(remaining.getFirst().getProduct().getId()).isEqualTo(secondProduct.getId());
+
+        assertThat(orderRepository.count()).isEqualTo(1);
+
+        Product firstSavedProduct = productRepository.findById(firstProduct.getId()).orElseThrow();
+        assertThat(firstSavedProduct.getQuantity()).isEqualTo(firstOriginalProductQuantity - quantity);
+
+        Product secondSavedProduct = productRepository.findById(secondProduct.getId()).orElseThrow();
+        assertThat(secondSavedProduct.getQuantity()).isEqualTo(secondOriginalProductQuantity);
     }
 
     @Test

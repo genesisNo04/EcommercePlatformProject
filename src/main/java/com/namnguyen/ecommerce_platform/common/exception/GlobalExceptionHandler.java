@@ -228,7 +228,7 @@ public class GlobalExceptionHandler {
         ex.getBeanResults().forEach(beanResult ->
                 beanResult.getFieldErrors().forEach(fieldError ->
                         fieldErrors.computeIfAbsent(fieldError.getField(), k -> new ArrayList<>())
-                                .add(fieldError.getDefaultMessage())));
+                                .add(resolveFieldErrorMessage(fieldError))));
 
         ex.getValueResults().forEach(valueResult -> {
             String name = valueResult.getMethodParameter().getParameterName();

@@ -4,7 +4,7 @@ import com.namnguyen.ecommerce_platform.common.idempotency.dto.IdempotencyReques
 import com.namnguyen.ecommerce_platform.common.idempotency.entity.IdempotencyKey;
 import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyKeyMismatchException;
 import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyConflictException;
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -18,7 +18,7 @@ import static com.namnguyen.ecommerce_platform.common.idempotency.error.Idempote
 
 @Slf4j
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class IdempotencyExecutor {
 
     private static final String KEY_CONSTRAINT = "uk_idempotency_keys_user_key";
