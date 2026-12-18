@@ -6,6 +6,7 @@ import com.namnguyen.ecommerce_platform.order.dto.CreateOrderItemRequest;
 import com.namnguyen.ecommerce_platform.order.dto.CreateOrderRequest;
 import com.namnguyen.ecommerce_platform.order.dto.OrderResponse;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
+import com.namnguyen.ecommerce_platform.order.service.OrderFacade;
 import com.namnguyen.ecommerce_platform.order.service.OrderService;
 import com.namnguyen.ecommerce_platform.payment.dto.PaymentRequest;
 import com.namnguyen.ecommerce_platform.payment.enums.PaymentMethod;
@@ -20,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -30,6 +32,9 @@ public class OrderConcurrencyIntegrationTest extends BaseIntegrationTest {
 
     @Autowired
     private OrderService orderService;
+
+    @Autowired
+    private OrderFacade orderFacade;
 
     @Autowired
     private PaymentService paymentService;
@@ -76,6 +81,48 @@ public class OrderConcurrencyIntegrationTest extends BaseIntegrationTest {
             softly.assertThat(success.get()).isEqualTo(5);
             softly.assertThat(outOfStock.get()).isEqualTo(15);
             softly.assertThat(orderRepository.count()).isEqualTo(5);
+        });
+    }
+
+    @RepeatedTest(5)
+    void concurrentRequests_withSameIdempotencyKey_createOneOrder()  throws Exception {
+        Product product = persistProductWithQuantity(20);
+        User user = persistDefaultCustomer();
+        int threads = 20;
+        int originalQuantity = product.getQuantity();
+        int boughtQuantity = 1;
+
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch startGate = new CountDownLatch(1);
+        AtomicInteger success = new AtomicInteger();
+        Set<Long> ordersIds = ConcurrentHashMap.newKeySet();
+        CreateOrderRequest orderRequest = new CreateOrderRequest(List.of(new CreateOrderItemRequest(product.getId(), boughtQuantity)));
+
+        List<Future<?>> futures = new ArrayList<>();
+
+        for (int i = 0; i < threads; i++) {
+            futures.add(pool.submit(() -> {
+                startGate.await();
+                OrderResponse response = orderFacade.createOrder(orderRequest, user.getId(), VALID_IDEMPOTENCY_KEY);
+                ordersIds.add(response.orderId());
+                success.incrementAndGet();
+                return null;
+            }));
+        }
+
+        startGate.countDown();
+        pool.shutdown();
+        assertThat(pool.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
+
+        for (Future<?> future : futures) {
+            future.get();
+        }
+
+        SoftAssertions.assertSoftly(softly -> {
+            softly.assertThat(productRepository.findById(product.getId()).orElseThrow().getQuantity()).isEqualTo(originalQuantity - boughtQuantity);
+            softly.assertThat(success.get()).isEqualTo(threads);
+            softly.assertThat(ordersIds).hasSize(1);
+            softly.assertThat(orderRepository.count()).isEqualTo(1);
         });
     }
 

@@ -1,6 +1,8 @@
 package com.namnguyen.ecommerce_platform.unit.order.controller;
 
 import com.namnguyen.ecommerce_platform.cart.exception.InvalidCartStateException;
+import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyConflictException;
+import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyKeyMismatchException;
 import com.namnguyen.ecommerce_platform.common.response.PageResponse;
 import com.namnguyen.ecommerce_platform.order.controller.OrderController;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
@@ -14,6 +16,8 @@ import com.namnguyen.ecommerce_platform.security.jwt.JwtService;
 import com.namnguyen.ecommerce_platform.security.user.CustomUserDetailsService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -30,12 +34,15 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static com.namnguyen.ecommerce_platform.common.exception.error.ExceptionErrorMessages.REQUEST_CONFLICT_TRY_AGAIN;
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.VALIDATION_FAILED;
 import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.invalidParameter;
+import static com.namnguyen.ecommerce_platform.testutil.messages.IdempotencyKeyMessages.IDEMPOTENCY_KEY_REUSED;
+import static com.namnguyen.ecommerce_platform.testutil.messages.IdempotencyKeyMessages.IDEMPOTENCY_REQUEST_RETRY;
 import static com.namnguyen.ecommerce_platform.testutil.messages.OrderTestMessages.*;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.Mockito.*;
@@ -150,6 +157,122 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.status").value(OrderStatus.PENDING_PAYMENT.name()))
                 .andExpect(jsonPath("$.createdAt").exists())
                 .andExpect(jsonPath("$.updatedAt").exists());
+
+        verify(orderFacade).createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
+    }
+
+    @Test
+    void createOrder_whenIdempotencyKeyIsMissing_returnsBadRequest() throws Exception {
+        Long userId = 1L;
+        Long productId = 2L;
+        int productQuantity = 1;
+
+        CreateOrderItemRequest orderItemRequest = new CreateOrderItemRequest(
+                productId,
+                productQuantity
+        );
+
+        CreateOrderRequest orderRequest = new CreateOrderRequest(List.of(orderItemRequest));
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(ORDER_URI)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(orderRequest)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
+                .andExpect(jsonPath("$.uri").value(ORDER_URI))
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+
+        verifyNoInteractions(orderFacade);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidIdempotencyKeys")
+    void createOrder_whenIdempotencyKeyIsInvalid_returnsBadRequest(String idempotencyKey) throws Exception {
+        Long userId = 1L;
+        Long productId = 2L;
+        int productQuantity = 1;
+
+        CreateOrderItemRequest orderItemRequest = new CreateOrderItemRequest(
+                productId,
+                productQuantity
+        );
+
+        CreateOrderRequest orderRequest = new CreateOrderRequest(List.of(orderItemRequest));
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", idempotencyKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(orderRequest)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
+                .andExpect(jsonPath("$.uri").value(ORDER_URI))
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+
+        verifyNoInteractions(orderFacade);
+    }
+
+    static Stream<String> invalidIdempotencyKeys() {
+        return Stream.of("", " ", "a".repeat(256));
+    }
+
+    @Test
+    void createOrder_whenReplayCannotComplete_returnsConflict() throws Exception {
+        Long userId = 1L;
+        CreateOrderRequest orderRequest = new CreateOrderRequest(
+                List.of(new CreateOrderItemRequest(2L, 1)));
+
+        when(orderFacade.createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY))
+                .thenThrow(new IdempotencyConflictException(IDEMPOTENCY_REQUEST_RETRY));
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(orderRequest)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.CONFLICT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(IDEMPOTENCY_REQUEST_RETRY))
+                .andExpect(jsonPath("$.uri").value(ORDER_URI));
+
+        verify(orderFacade).createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
+    }
+
+    @Test
+    void createOrder_whenIdempotencyKeyIsReused_returnsUnprocessableContent() throws Exception {
+        Long userId = 1L;
+        CreateOrderRequest orderRequest = new CreateOrderRequest(
+                List.of(new CreateOrderItemRequest(2L, 1)));
+
+        when(orderFacade.createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY))
+                .thenThrow(new IdempotencyKeyMismatchException(IDEMPOTENCY_KEY_REUSED));
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(orderRequest)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.UNPROCESSABLE_CONTENT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.UNPROCESSABLE_CONTENT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(IDEMPOTENCY_KEY_REUSED))
+                .andExpect(jsonPath("$.uri").value(ORDER_URI));
 
         verify(orderFacade).createOrder(orderRequest, userId, VALID_IDEMPOTENCY_KEY);
         verifyNoMoreInteractions(orderFacade);
@@ -1055,6 +1178,88 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.message").value(EMPTY_CART))
                 .andExpect(jsonPath("$.uri").value(CHECKOUT_URI));
 
+
+        verify(orderFacade).checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
+    }
+
+    @Test
+    void checkoutCart_whenIdempotencyKeyIsMissing_returnsBadRequest() throws Exception {
+        Long userId = 1L;
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(CHECKOUT_URI))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
+                .andExpect(jsonPath("$.uri").value(CHECKOUT_URI))
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+
+        verifyNoInteractions(orderFacade);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidIdempotencyKeys")
+    void checkoutCart_whenIdempotencyKeyIsInvalid_returnsBadRequest(String idempotencyKey) throws Exception {
+        Long userId = 1L;
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", idempotencyKey))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
+                .andExpect(jsonPath("$.uri").value(CHECKOUT_URI))
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+
+        verifyNoInteractions(orderFacade);
+    }
+
+    @Test
+    void checkoutCart_whenReplayCannotComplete_returnsConflict() throws Exception {
+        Long userId = 1L;
+
+        when(orderFacade.checkoutCart(userId, VALID_IDEMPOTENCY_KEY))
+                .thenThrow(new IdempotencyConflictException(IDEMPOTENCY_REQUEST_RETRY));
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.CONFLICT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.CONFLICT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(IDEMPOTENCY_REQUEST_RETRY))
+                .andExpect(jsonPath("$.uri").value(CHECKOUT_URI));
+
+        verify(orderFacade).checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(orderFacade);
+    }
+
+    @Test
+    void checkoutCart_whenIdempotencyKeyIsReused_returnsUnprocessableContent() throws Exception {
+        Long userId = 1L;
+
+        when(orderFacade.checkoutCart(userId, VALID_IDEMPOTENCY_KEY))
+                .thenThrow(new IdempotencyKeyMismatchException(IDEMPOTENCY_KEY_REUSED));
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.UNPROCESSABLE_CONTENT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.UNPROCESSABLE_CONTENT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(IDEMPOTENCY_KEY_REUSED))
+                .andExpect(jsonPath("$.uri").value(CHECKOUT_URI));
 
         verify(orderFacade).checkoutCart(userId, VALID_IDEMPOTENCY_KEY);
         verifyNoMoreInteractions(orderFacade);

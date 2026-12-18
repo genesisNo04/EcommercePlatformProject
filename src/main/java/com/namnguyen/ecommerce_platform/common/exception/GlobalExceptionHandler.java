@@ -22,9 +22,12 @@ import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.core.MethodParameter;
 import com.namnguyen.ecommerce_platform.common.response.ApiErrorResponse;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -105,6 +108,18 @@ public class GlobalExceptionHandler {
         }
 
         return invalidParameter(fieldName);
+    }
+
+    private String resolveParameterName(MethodParameter parameter) {
+        RequestHeader header = parameter.getParameterAnnotation(RequestHeader.class);
+        if (header != null) {
+            String headerName = !header.name().isEmpty() ? header.name() : header.value();
+            if (!headerName.isEmpty()) {
+                return headerName;
+            }
+        }
+
+        return parameter.getParameterName();
     }
 
     @ExceptionHandler(BindException.class)
@@ -231,7 +246,7 @@ public class GlobalExceptionHandler {
                                 .add(resolveFieldErrorMessage(fieldError))));
 
         ex.getValueResults().forEach(valueResult -> {
-            String name = valueResult.getMethodParameter().getParameterName();
+            String name = resolveParameterName(valueResult.getMethodParameter());
             fieldErrors.computeIfAbsent(name, k -> new ArrayList<>()).add(invalidParameter(name));
         });
 
@@ -244,8 +259,6 @@ public class GlobalExceptionHandler {
                         request.getRequestURI(),
                         fieldErrors));
     }
-
-
 
     @ExceptionHandler(InsufficientStockException.class)
     public ResponseEntity<ApiErrorResponse> handleInsufficientStockException(InsufficientStockException ex, HttpServletRequest request) {
@@ -485,6 +498,27 @@ public class GlobalExceptionHandler {
         Map<String, List<String>> fieldErrors = Map.of(
           ex.getParameterName(),
           List.of(invalidParameter(ex.getParameterName()))
+        );
+
+        return ResponseEntity.status(status)
+                .body(new ValidationErrorResponse(
+                        LocalDateTime.now(),
+                        status.value(),
+                        status.getReasonPhrase(),
+                        VALIDATION_FAILED,
+                        request.getRequestURI(),
+                        fieldErrors));
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ValidationErrorResponse> handleMissingRequestHeaderException(MissingRequestHeaderException ex, HttpServletRequest request) {
+        HttpStatus status = HttpStatus.BAD_REQUEST;
+
+        logClientError(status, ex, request);
+
+        Map<String, List<String>> fieldErrors = Map.of(
+                ex.getHeaderName(),
+                List.of(invalidParameter(ex.getHeaderName()))
         );
 
         return ResponseEntity.status(status)

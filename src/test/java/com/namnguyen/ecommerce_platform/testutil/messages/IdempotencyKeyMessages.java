@@ -5,5 +5,8 @@ public final class IdempotencyKeyMessages {
     public static final String IDEMPOTENCY_KEY_REUSED =
             "Idempotency key was already used for a different request.";
 
+    public static final String IDEMPOTENCY_REQUEST_RETRY =
+            "The request with this idempotency key could not be completed. Please retry.";
+
     private IdempotencyKeyMessages() {}
 }
