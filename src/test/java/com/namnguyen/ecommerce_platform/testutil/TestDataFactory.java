@@ -5,6 +5,8 @@
     import com.namnguyen.ecommerce_platform.cart.dto.CartItemRequest;
     import com.namnguyen.ecommerce_platform.cart.entity.Cart;
     import com.namnguyen.ecommerce_platform.cart.entity.CartItem;
+    import com.namnguyen.ecommerce_platform.common.idempotency.dto.IdempotencyRequest;
+    import com.namnguyen.ecommerce_platform.common.idempotency.entity.IdempotencyKey;
     import com.namnguyen.ecommerce_platform.order.dto.CreateOrderItemRequest;
     import com.namnguyen.ecommerce_platform.order.entity.Order;
     import com.namnguyen.ecommerce_platform.order.entity.OrderItem;
@@ -21,6 +23,7 @@
     import com.namnguyen.ecommerce_platform.user.dto.UserPutRequest;
     import com.namnguyen.ecommerce_platform.user.entity.User;
     import com.namnguyen.ecommerce_platform.user.enums.Role;
+    import org.springframework.http.HttpStatus;
 
     import java.math.BigDecimal;
     import java.util.ArrayList;
@@ -58,6 +61,9 @@
         public static final String VALID_UPDATE_PRODUCT_DESCRIPTION = "Test Product Description update";
         public static final BigDecimal VALID_UPDATE_PRODUCT_PRICE = BigDecimal.valueOf(20.99);
         public static final Integer VALID_UPDATE_PRODUCT_QUANTITY = 20;
+        public static final String VALID_IDEMPOTENCY_KEY = "idempotency_key";
+        public static final String VALID_REQUEST_HASH = "requestHash";
+        public static final String VALID_RESPONSE_BODY = "{responseBody}";
 
         public static final String INVALID_ID = "test";
         public static final String INVALID_EMAIL = "testgmail.com";
@@ -503,5 +509,28 @@
                     .quantity(quantity)
                     .price(price)
                     .build();
+        }
+
+        public static IdempotencyRequest createDefaultIdempotencyRequest() {
+            return new IdempotencyRequest(
+                    1L,
+                    VALID_IDEMPOTENCY_KEY,
+                    ORDER_URI,
+                    VALID_REQUEST_HASH
+            );
+        }
+
+        public static IdempotencyRequest createIdempotencyRequest(
+                Long userid,
+                String idempotencyKey,
+                String uri,
+                String requestHash
+        ) {
+            return new IdempotencyRequest(
+                    userid,
+                    idempotencyKey,
+                    uri,
+                    requestHash
+            );
         }
     }

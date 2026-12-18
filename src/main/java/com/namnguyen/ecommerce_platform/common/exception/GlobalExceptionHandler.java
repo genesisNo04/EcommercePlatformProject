@@ -2,6 +2,8 @@ package com.namnguyen.ecommerce_platform.common.exception;
 
 import com.namnguyen.ecommerce_platform.cart.exception.InvalidCartStateException;
 import com.namnguyen.ecommerce_platform.cart.exception.InvalidQuantityException;
+import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyKeyMismatchException;
+import com.namnguyen.ecommerce_platform.common.idempotency.exception.IdempotencyConflictException;
 import com.namnguyen.ecommerce_platform.common.response.ValidationErrorResponse;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderException;
 import com.namnguyen.ecommerce_platform.order.exception.InvalidOrderStateException;
@@ -20,9 +22,12 @@ import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.core.MethodParameter;
 import com.namnguyen.ecommerce_platform.common.response.ApiErrorResponse;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -31,6 +36,8 @@ import tools.jackson.databind.exc.InvalidFormatException;
 
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -101,6 +108,18 @@ public class GlobalExceptionHandler {
         }
 
         return invalidParameter(fieldName);
+    }
+
+    private String resolveParameterName(MethodParameter parameter) {
+        RequestHeader header = parameter.getParameterAnnotation(RequestHeader.class);
+        if (header != null) {
+            String headerName = !header.name().isEmpty() ? header.name() : header.value();
+            if (!headerName.isEmpty()) {
+                return headerName;
+            }
+        }
+
+        return parameter.getParameterName();
     }
 
     @ExceptionHandler(BindException.class)
@@ -219,16 +238,17 @@ public class GlobalExceptionHandler {
 
         logClientError(status, ex, request);
 
-        Map<String, List<String>> fieldErrors = ex.getParameterValidationResults()
-                .stream()
-                .collect(Collectors.toMap(
-                        result -> result.getMethodParameter().getParameterName(),
-                        result -> result.getResolvableErrors()
-                                .stream()
-                                .map(error -> invalidParameter(result.getMethodParameter().getParameterName()))
-                                .toList(),
-                        (existing, replacement) -> existing
-                ));
+        Map<String, List<String>> fieldErrors = new LinkedHashMap<>();
+
+        ex.getBeanResults().forEach(beanResult ->
+                beanResult.getFieldErrors().forEach(fieldError ->
+                        fieldErrors.computeIfAbsent(fieldError.getField(), k -> new ArrayList<>())
+                                .add(resolveFieldErrorMessage(fieldError))));
+
+        ex.getValueResults().forEach(valueResult -> {
+            String name = resolveParameterName(valueResult.getMethodParameter());
+            fieldErrors.computeIfAbsent(name, k -> new ArrayList<>()).add(invalidParameter(name));
+        });
 
         return ResponseEntity.status(status)
                 .body(new ValidationErrorResponse(
@@ -239,8 +259,6 @@ public class GlobalExceptionHandler {
                         request.getRequestURI(),
                         fieldErrors));
     }
-
-
 
     @ExceptionHandler(InsufficientStockException.class)
     public ResponseEntity<ApiErrorResponse> handleInsufficientStockException(InsufficientStockException ex, HttpServletRequest request) {
@@ -320,6 +338,36 @@ public class GlobalExceptionHandler {
                         status.value(),
                         status.getReasonPhrase(),
                         RESOURCE_ALREADY_EXISTS,
+                        request.getRequestURI()));
+    }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleIdempotencyConflictException(
+            IdempotencyConflictException ex, HttpServletRequest request) {
+
+        HttpStatus status = HttpStatus.CONFLICT;
+        logClientError(status, ex, request);
+        return ResponseEntity.status(status)
+                .body(new ApiErrorResponse(
+                        LocalDateTime.now(),
+                        status.value(),
+                        status.getReasonPhrase(),
+                        ex.getMessage(),
+                        request.getRequestURI()));
+    }
+
+    @ExceptionHandler(IdempotencyKeyMismatchException.class)
+    public ResponseEntity<ApiErrorResponse> handleIdempotencyKeyMismatchException(
+            IdempotencyKeyMismatchException ex, HttpServletRequest request) {
+
+        HttpStatus status = HttpStatus.UNPROCESSABLE_CONTENT;
+        logClientError(status, ex, request);
+        return ResponseEntity.status(status)
+                .body(new ApiErrorResponse(
+                        LocalDateTime.now(),
+                        status.value(),
+                        status.getReasonPhrase(),
+                        ex.getMessage(),
                         request.getRequestURI()));
     }
 
@@ -450,6 +498,27 @@ public class GlobalExceptionHandler {
         Map<String, List<String>> fieldErrors = Map.of(
           ex.getParameterName(),
           List.of(invalidParameter(ex.getParameterName()))
+        );
+
+        return ResponseEntity.status(status)
+                .body(new ValidationErrorResponse(
+                        LocalDateTime.now(),
+                        status.value(),
+                        status.getReasonPhrase(),
+                        VALIDATION_FAILED,
+                        request.getRequestURI(),
+                        fieldErrors));
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ValidationErrorResponse> handleMissingRequestHeaderException(MissingRequestHeaderException ex, HttpServletRequest request) {
+        HttpStatus status = HttpStatus.BAD_REQUEST;
+
+        logClientError(status, ex, request);
+
+        Map<String, List<String>> fieldErrors = Map.of(
+                ex.getHeaderName(),
+                List.of(invalidParameter(ex.getHeaderName()))
         );
 
         return ResponseEntity.status(status)

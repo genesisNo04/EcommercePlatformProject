@@ -13,6 +13,7 @@ import org.springframework.http.MediaType;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
 
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 import static org.hamcrest.Matchers.hasSize;
@@ -35,9 +36,10 @@ public class OrderSecurityIntegrationTest extends BaseSecurityIntegrationTest {
         String token = loginAndGetToken(user.getEmail(), VALID_PASSWORD);
 
         mockMvc.perform(post(ORDER_URI)
-                .header("Authorization", "Bearer "  + token)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(orderRequest)))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .header("Authorization", "Bearer "  + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderId").exists());
     }
@@ -49,6 +51,7 @@ public class OrderSecurityIntegrationTest extends BaseSecurityIntegrationTest {
         );
 
         mockMvc.perform(post(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(orderRequest)))
                 .andExpect(status().isUnauthorized());
@@ -79,6 +82,7 @@ public class OrderSecurityIntegrationTest extends BaseSecurityIntegrationTest {
         String token = loginAndGetToken(user.getEmail(), VALID_PASSWORD);
 
         mockMvc.perform(get(ORDER_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").isArray())
@@ -162,6 +166,7 @@ public class OrderSecurityIntegrationTest extends BaseSecurityIntegrationTest {
         String token = loginAndGetToken(user.getEmail(), VALID_PASSWORD);
 
         mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.orderId").exists());
@@ -170,7 +175,8 @@ public class OrderSecurityIntegrationTest extends BaseSecurityIntegrationTest {
     @Test
     void checkoutCart_withoutJwt_returnsUnauthorized() throws Exception {
 
-        mockMvc.perform(post(CHECKOUT_URI))
+        mockMvc.perform(post(CHECKOUT_URI)
+                        .header("Idempotency-Key", UUID.randomUUID().toString()))
                 .andExpect(status().isUnauthorized());
     }
 }
