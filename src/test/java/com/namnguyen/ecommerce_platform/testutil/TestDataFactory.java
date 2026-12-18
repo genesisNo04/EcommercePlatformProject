@@ -519,4 +519,18 @@
                     VALID_REQUEST_HASH
             );
         }
+
+        public static IdempotencyRequest createIdempotencyRequest(
+                Long userid,
+                String idempotencyKey,
+                String uri,
+                String requestHash
+        ) {
+            return new IdempotencyRequest(
+                    userid,
+                    idempotencyKey,
+                    uri,
+                    requestHash
+            );
+        }
     }
