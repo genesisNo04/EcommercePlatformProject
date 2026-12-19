@@ -115,6 +115,7 @@ public class PaymentSecurityIntegrationTest extends BaseSecurityIntegrationTest 
         String token = loginAndGetToken(user.getEmail(), VALID_PASSWORD);
 
         mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
@@ -127,6 +128,7 @@ public class PaymentSecurityIntegrationTest extends BaseSecurityIntegrationTest 
                 new PaymentRequest(PaymentMethod.PAYPAL);
 
         mockMvc.perform(post(paymentUri(1L))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isUnauthorized());

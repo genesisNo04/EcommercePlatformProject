@@ -7,6 +7,7 @@ import com.namnguyen.ecommerce_platform.payment.controller.PaymentController;
 import com.namnguyen.ecommerce_platform.payment.dto.*;
 import com.namnguyen.ecommerce_platform.payment.enums.*;
 import com.namnguyen.ecommerce_platform.payment.exception.InvalidPaymentStateException;
+import com.namnguyen.ecommerce_platform.payment.service.PaymentFacade;
 import com.namnguyen.ecommerce_platform.payment.service.PaymentService;
 import com.namnguyen.ecommerce_platform.security.jwt.JwtService;
 import com.namnguyen.ecommerce_platform.security.user.CustomUserDetailsService;
@@ -51,6 +52,9 @@ public class PaymentControllerTest {
     private PaymentService paymentService;
 
     @MockitoBean
+    private PaymentFacade paymentFacade;
+
+    @MockitoBean
     private JwtService jwtService;
 
     @MockitoBean
@@ -85,14 +89,15 @@ public class PaymentControllerTest {
                 LocalDateTime.now()
         );
         
-        when(paymentService.submitPayment(orderId, userId, paymentRequest))
+        when(paymentFacade.submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY))
                 .thenReturn(paymentResponse);
 
         authenticateUser(userId);
 
         mockMvc.perform(post(paymentUri(orderId))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(paymentRequest)))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.paymentId").value(paymentId))
                 .andExpect(jsonPath("$.orderId").value(orderId))
@@ -103,13 +108,14 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.updatedAt").exists());
 
         ArgumentCaptor<PaymentRequest> paymentRequestCaptor = ArgumentCaptor.forClass(PaymentRequest.class);
-        verify(paymentService).submitPayment(eq(orderId), eq(userId), paymentRequestCaptor.capture());
+        verify(paymentFacade).submitPayment(eq(orderId), eq(userId), paymentRequestCaptor.capture(), eq(VALID_IDEMPOTENCY_KEY));
 
         PaymentRequest capturedPaymentRequest = paymentRequestCaptor.getValue();
 
         assertThat(capturedPaymentRequest.paymentMethod()).isEqualTo(paymentMethod);
 
-        verifyNoMoreInteractions(paymentService);
+        verifyNoMoreInteractions(paymentFacade);
+        verifyNoInteractions(paymentService);
     }
 
     @Test
@@ -122,6 +128,7 @@ public class PaymentControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isBadRequest())
@@ -133,7 +140,7 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.fieldErrors.paymentMethod",
                         containsInAnyOrder(PAYMENT_METHOD_IS_REQUIRED)));
 
-        verifyNoInteractions(paymentService);
+        verifyNoInteractions(paymentFacade, paymentService);
     }
 
     @Test
@@ -150,6 +157,7 @@ public class PaymentControllerTest {
         authenticateUser(userId);
 
         mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest())
@@ -161,7 +169,7 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.fieldErrors.paymentMethod",
                         containsInAnyOrder(paymentMethodIsInvalid(INVALID_ENUM_VALUE))));
 
-        verifyNoInteractions(paymentService);
+        verifyNoInteractions(paymentFacade, paymentService);
     }
 
     @Test
@@ -171,12 +179,13 @@ public class PaymentControllerTest {
 
         PaymentRequest paymentRequest = new PaymentRequest(PaymentMethod.CARD);
 
-        when(paymentService.submitPayment(orderId, userId, paymentRequest))
+        when(paymentFacade.submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY))
                 .thenThrow(new NoResourceFoundException(orderNotFoundWithIdAndUserId(orderId, userId)));
 
         authenticateUser(userId);
 
         mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isNotFound())
@@ -186,8 +195,9 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.message").value(orderNotFoundWithIdAndUserId(orderId, userId)))
                 .andExpect(jsonPath("$.uri").value(paymentUri(orderId)));
 
-        verify(paymentService).submitPayment(orderId, userId, paymentRequest);
-        verifyNoMoreInteractions(paymentService);
+        verify(paymentFacade).submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(paymentFacade);
+        verifyNoInteractions(paymentService);
     }
 
     @Test
@@ -197,12 +207,13 @@ public class PaymentControllerTest {
 
         PaymentRequest paymentRequest = new PaymentRequest(PaymentMethod.CARD);
 
-        when(paymentService.submitPayment(orderId, userId, paymentRequest))
+        when(paymentFacade.submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY))
                 .thenThrow(new InvalidOrderStateException(ORDER_NOT_PENDING_PAYMENT));
 
         authenticateUser(userId);
 
         mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isBadRequest())
@@ -212,8 +223,9 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.message").value(ORDER_NOT_PENDING_PAYMENT))
                 .andExpect(jsonPath("$.uri").value(paymentUri(orderId)));
 
-        verify(paymentService).submitPayment(orderId, userId, paymentRequest);
-        verifyNoMoreInteractions(paymentService);
+        verify(paymentFacade).submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(paymentFacade);
+        verifyNoInteractions(paymentService);
     }
 
     @Test
@@ -223,12 +235,13 @@ public class PaymentControllerTest {
 
         PaymentRequest paymentRequest = new PaymentRequest(PaymentMethod.CARD);
 
-        when(paymentService.submitPayment(orderId, userId, paymentRequest))
+        when(paymentFacade.submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY))
                 .thenThrow(new DuplicateResourceException(PAYMENT_ALREADY_EXISTS));
 
         authenticateUser(userId);
 
         mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isConflict())
@@ -238,8 +251,9 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.message").value(PAYMENT_ALREADY_EXISTS))
                 .andExpect(jsonPath("$.uri").value(paymentUri(orderId)));
 
-        verify(paymentService).submitPayment(orderId, userId, paymentRequest);
-        verifyNoMoreInteractions(paymentService);
+        verify(paymentFacade).submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY);
+        verifyNoMoreInteractions(paymentFacade);
+        verifyNoInteractions(paymentService);
     }
 
     @Test
@@ -249,7 +263,8 @@ public class PaymentControllerTest {
 
         authenticateUser(userId);
 
-        mockMvc.perform(post(paymentUri(orderId)))
+        mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.timestamp").exists())
                 .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
@@ -257,7 +272,7 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.message").value(invalidParameter("orderId")))
                 .andExpect(jsonPath("$.uri").value(paymentUri(orderId)));
 
-        verifyNoInteractions(paymentService);
+        verifyNoInteractions(paymentFacade, paymentService);
     }
 
     @Test
