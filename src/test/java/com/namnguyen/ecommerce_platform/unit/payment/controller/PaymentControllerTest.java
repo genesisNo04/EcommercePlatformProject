@@ -13,6 +13,8 @@ import com.namnguyen.ecommerce_platform.security.jwt.JwtService;
 import com.namnguyen.ecommerce_platform.security.user.CustomUserDetailsService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -26,6 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.stream.Stream;
 
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
@@ -116,6 +119,60 @@ public class PaymentControllerTest {
 
         verifyNoMoreInteractions(paymentFacade);
         verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    void submitPayment_whenIdempotencyKeyIsMissing_returnsBadRequest() throws Exception {
+        Long userId = 1L;
+        Long orderId = 2L;
+        PaymentMethod paymentMethod = PaymentMethod.CARD;
+
+        PaymentRequest paymentRequest = new PaymentRequest(paymentMethod);
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(paymentUri(orderId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
+                .andExpect(jsonPath("$.uri").value(paymentUri(orderId)))
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+
+        verifyNoInteractions(paymentFacade, paymentService);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidIdempotencyKeys")
+    void submitPayment_whenIdempotencyKeyIsInvalid_returnsBadRequest(String idempotencyKey) throws Exception {
+        Long userId = 1L;
+        Long orderId = 2L;
+        PaymentMethod paymentMethod = PaymentMethod.CARD;
+
+        PaymentRequest paymentRequest = new PaymentRequest(paymentMethod);
+
+        authenticateUser(userId);
+
+        mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", idempotencyKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.BAD_REQUEST.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
+                .andExpect(jsonPath("$.uri").value(paymentUri(orderId)))
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+
+        verifyNoInteractions(paymentFacade, paymentService);
+    }
+
+    static Stream<String> invalidIdempotencyKeys() {
+        return Stream.of("", " ", "a".repeat(256));
     }
 
     @Test
