@@ -1,4 +1,14 @@
-# Idempotency keys: overlapping retries
+# Idempotency keys
+
+# Request layers
+
+For POSTs request that create resource like order and payment, the request will have to go through the layers:
+`controller → facade → executor → executeOnce (@Transactional) → service`
+
+When a client make the request to controller, controller will send the request to the facade where the facade will create the idempotency request with the generated Idempotency-Key from the client. 
+Send that request to executor so that executor will decide if the request can be replayed or need to send request to the service.
+
+The executor has to sit outside the service, because when we retry we want to create new transaction when calling the service
 
 ## When a retry arrives before the first request finishes
 
@@ -21,6 +31,6 @@ The client's timeout and the server's work are not connected, so a retry can sta
 
 ## Client backoff and server guarantees
 
-Good clients retry with backoff and jitter: wait a little, then longer, plus a random amount, and give up after a few tries. The `OrderRetryFacade` uses the same idea on the server side. This reduces overlaps and avoids flooding a struggling server.
+Good clients retry with backoff and jitter: wait a little, then longer, plus a random amount, and give up after a few tries. The `OrderFacade` uses the same idea on the server side. This reduces overlaps and avoids flooding a struggling server.
 
 Waiting cannot guarantee the first request has finished. The client doesn't know how long the server needs, and not every client behaves well. The server stays correct for any timing through the unique constraint on the key and the wait at `INSERT`, without trusting the client.

@@ -18,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
@@ -75,5 +76,61 @@ public class PaymentFacadeTest {
 
         verify(paymentService).submitPayment(orderId, userId, paymentRequest);
         verifyNoMoreInteractions(paymentService, idempotencyExecutor);
+    }
+
+    @Test
+    void submitPayment_whenOrdersDiffer_sendsDifferentRequestHashes() {
+        Long firstOrderId = 1L;
+        Long secondOrderId = 3L;
+        Long userId = 2L;
+        PaymentRequest paymentRequest = new PaymentRequest(PaymentMethod.CARD);
+
+        when(paymentService.submitPayment(firstOrderId, userId, paymentRequest))
+                .thenReturn(createDefaultPaymentResponse(firstOrderId));
+        when(paymentService.submitPayment(secondOrderId, userId, paymentRequest))
+                .thenReturn(createDefaultPaymentResponse(secondOrderId));
+        when(idempotencyExecutor.execute(any(), eq(HttpStatus.CREATED), eq(PaymentResponse.class), any()))
+                .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(3)).get());
+
+        paymentFacade.submitPayment(firstOrderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY);
+        paymentFacade.submitPayment(secondOrderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY);
+
+        ArgumentCaptor<IdempotencyRequest> captor = ArgumentCaptor.forClass(IdempotencyRequest.class);
+        verify(idempotencyExecutor, times(2))
+                .execute(captor.capture(), eq(HttpStatus.CREATED), eq(PaymentResponse.class), any());
+
+        List<IdempotencyRequest> sentRequests = captor.getAllValues();
+        assertThat(sentRequests).hasSize(2);
+
+        IdempotencyRequest firstRequest = sentRequests.get(0);
+        IdempotencyRequest secondRequest = sentRequests.get(1);
+
+        assertThat(firstRequest.requestHash()).isNotEqualTo(secondRequest.requestHash());
+        assertThat(firstRequest.userId()).isEqualTo(secondRequest.userId());
+        assertThat(firstRequest.idempotencyKey()).isEqualTo(secondRequest.idempotencyKey());
+        assertThat(firstRequest.endpoint()).isEqualTo(secondRequest.endpoint());
+    }
+
+    @Test
+    void submitPayment_whenCalledTwiceWithSameInput_sendsIdenticalRequests() {
+        Long orderId = 1L;
+        Long userId = 2L;
+        PaymentRequest paymentRequest = new PaymentRequest(PaymentMethod.CARD);
+
+        when(paymentService.submitPayment(orderId, userId, paymentRequest))
+                .thenReturn(createDefaultPaymentResponse(orderId));
+        when(idempotencyExecutor.execute(any(), eq(HttpStatus.CREATED), eq(PaymentResponse.class), any()))
+                .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(3)).get());
+
+        paymentFacade.submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY);
+        paymentFacade.submitPayment(orderId, userId, paymentRequest, VALID_IDEMPOTENCY_KEY);
+
+        ArgumentCaptor<IdempotencyRequest> captor = ArgumentCaptor.forClass(IdempotencyRequest.class);
+        verify(idempotencyExecutor, times(2))
+                .execute(captor.capture(), eq(HttpStatus.CREATED), eq(PaymentResponse.class), any());
+
+        List<IdempotencyRequest> sentRequests = captor.getAllValues();
+        assertThat(sentRequests).hasSize(2);
+        assertThat(sentRequests.get(0)).isEqualTo(sentRequests.get(1));
     }
 }
