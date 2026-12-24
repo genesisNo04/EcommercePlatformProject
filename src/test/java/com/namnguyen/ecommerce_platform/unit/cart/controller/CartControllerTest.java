@@ -28,8 +28,7 @@ import java.util.List;
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.CartTestMessages.*;
-import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.VALIDATION_FAILED;
-import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.invalidParameter;
+import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.*;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -418,7 +417,7 @@ public class CartControllerTest {
                 .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
                 .andExpect(jsonPath("$.uri").value(cartItemUri(productId)))
                 .andExpect(jsonPath("$.fieldErrors.quantity", containsInAnyOrder(
-                        invalidParameter("quantity"))));
+                        missingParameter("quantity"))));
 
         verifyNoInteractions(cartService);
     }

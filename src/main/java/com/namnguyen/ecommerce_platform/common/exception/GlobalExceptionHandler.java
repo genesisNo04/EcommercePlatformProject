@@ -497,7 +497,7 @@ public class GlobalExceptionHandler {
 
         Map<String, List<String>> fieldErrors = Map.of(
           ex.getParameterName(),
-          List.of(invalidParameter(ex.getParameterName()))
+          List.of(missingParameter(ex.getParameterName()))
         );
 
         return ResponseEntity.status(status)

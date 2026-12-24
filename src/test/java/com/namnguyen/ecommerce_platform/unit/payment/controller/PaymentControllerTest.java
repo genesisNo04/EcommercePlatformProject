@@ -32,8 +32,7 @@ import java.util.stream.Stream;
 
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
-import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.VALIDATION_FAILED;
-import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.invalidParameter;
+import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.PaymentTestMessages.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -140,7 +139,7 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
                 .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
                 .andExpect(jsonPath("$.uri").value(paymentUri(orderId)))
-                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(missingHeader("Idempotency-Key")));
 
         verifyNoInteractions(paymentFacade, paymentService);
     }
@@ -897,7 +896,7 @@ public class PaymentControllerTest {
                 .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
                 .andExpect(jsonPath("$.uri").value(paymentConfirmUri(orderId)))
                 .andExpect(jsonPath("$.fieldErrors.paymentStatus",
-                        containsInAnyOrder(invalidParameter("paymentStatus"))));
+                        containsInAnyOrder(missingParameter("paymentStatus"))));
 
         verifyNoInteractions(paymentService);
     }

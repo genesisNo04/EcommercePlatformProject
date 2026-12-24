@@ -39,8 +39,7 @@ import java.util.stream.Stream;
 import static com.namnguyen.ecommerce_platform.common.exception.error.ExceptionErrorMessages.REQUEST_CONFLICT_TRY_AGAIN;
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
-import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.VALIDATION_FAILED;
-import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.invalidParameter;
+import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.IdempotencyKeyMessages.IDEMPOTENCY_KEY_REUSED;
 import static com.namnguyen.ecommerce_platform.testutil.messages.IdempotencyKeyMessages.IDEMPOTENCY_REQUEST_RETRY;
 import static com.namnguyen.ecommerce_platform.testutil.messages.OrderTestMessages.*;
@@ -186,7 +185,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
                 .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
                 .andExpect(jsonPath("$.uri").value(ORDER_URI))
-                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(missingHeader("Idempotency-Key")));
 
         verifyNoInteractions(orderFacade);
     }
@@ -1196,7 +1195,7 @@ public class OrderControllerTest {
                 .andExpect(jsonPath("$.error").value(HttpStatus.BAD_REQUEST.getReasonPhrase()))
                 .andExpect(jsonPath("$.message").value(VALIDATION_FAILED))
                 .andExpect(jsonPath("$.uri").value(CHECKOUT_URI))
-                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(invalidParameter("Idempotency-Key")));
+                .andExpect(jsonPath("$.fieldErrors['Idempotency-Key']").value(missingHeader("Idempotency-Key")));
 
         verifyNoInteractions(orderFacade);
     }
