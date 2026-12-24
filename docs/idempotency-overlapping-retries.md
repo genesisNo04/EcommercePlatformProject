@@ -35,12 +35,12 @@ POST requests that create a resource (an order or a payment) pass through these 
 | Controller                              | no            | read the `Idempotency-Key` header, the body and the user                                     |
 | Facade (`OrderFacade`, `PaymentFacade`) | no            | build the `IdempotencyRequest` (key + fingerprint); `OrderFacade` also retries lock failures |
 | `IdempotencyExecutor`                   | no            | call `executeOnce`; on key conflict, replay the stored response                              |
-| executeOnce                             | yes           | claim the key, run the service, store the response; all or nothing                           |
+| `executeOnce`                           | yes           | claim the key, run the service, store the response; all or nothing                           |
 | Service                                 | joins it      | the business logic; knows nothing about the keys                                             |
 
 When a client makes a request to the controller, the controller sends the request to the facade with all the required metadata.
 The facade will create the `IdempotencyRequest`, compute the request fingerprint (see Request fingerprint below), and pass it to `IdempotencyExecutor` to call `executeOnce`.
-In `executeOnce` claims the key, calls the service and stores the response body and status with the key row.
+`executeOnce` claims the key, calls the service and stores the response body and status with the key row.
 If anything fails, the key row rolls back with the work.
 The executor never checks for an existing key first. It always calls `executeOnce`, and the database's unique index on `(user_id, idempotency_key)` decides: if the insert fails with a duplicate-key error, the executor replays the stored response instead.
 A "check, then insert" would have a race: two concurrent requests could both see "no key" and both run.
@@ -62,19 +62,18 @@ The executor sits between `executeOnce` and the client. It catches only the erro
 
 `replay` runs only after the database rejected the key `INSERT`, so the key row should exist:
 
-| Situation                                                | Result                                                                                |
-|----------------------------------------------------------|---------------------------------------------------------------------------------------|
-| Row missing (rare, e.g. deleted by cleanup in between)   | `IdempotencyConflictException` → `409`; retry with the same key                       |
-| Stored endpoint or request hash differs                  | `IdempotencyKeyMismatchException` → `422`; the key was reused for a different request |
-| Same request                                             | The stored JSON is rebuilt into the response type → the original status and body      |
+| Situation                                                                       | Result                                                                                |
+|---------------------------------------------------------------------------------|---------------------------------------------------------------------------------------|
+| Row missing (rare: deleted by the cleanup job in between, once that job exists) | `IdempotencyConflictException` → `409`; retry with the same key                       |
+| Stored endpoint or request hash differs                                         | `IdempotencyKeyMismatchException` → `422`; the key was reused for a different request |
+| Same request                                                                    | The stored JSON is rebuilt into the response type → the original status and body      |
 
 `isKeyConflict` recognizes the key conflict by its cause: Spring's `DataIntegrityViolationException`
 wraps Hibernate's `ConstraintViolationException`, which carries the constraint name. Only
 `uk_idempotency_keys_user_key` triggers a replay, so a different constraint (such as a second payment
 for the same order) is never mistaken for a retry.
 
-
-## 6.Server-side retry vs client retry
+## 6. Server-side retry vs client retry
 
 There are two kinds of retry, at two different layers. The server never asks the client to resend:
 its own retry happens inside the same HTTP request.
@@ -126,19 +125,15 @@ The key belongs to a purchase attempt, not to a moment in time. From the click o
 until a definite answer arrives, every click, retry or resend uses the same key, whether the
 attempts are one second or one minute apart.
 
-| Moment                                                 | Key                                                                                                      | Why                                                                                                            |
-|--------------------------------------------------------|----------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------|
-| The user reaches the "Place order" step                | **Create** a new key (e.g. a UUID), kept in page state and often in `sessionStorage` to survive a reload | Starts a new attempt                                                                                           |
-| Timeout, network error, `5xx`, or `409` "please retry" | **Keep** it and resend                                                                                   | The first request may have succeeded; the same key gets its result replayed instead of creating a second order |
-| Success (`201`)                                        | **Replace** it before the next purchase                                                                  | That attempt is finished; the next purchase is a new attempt                                                   |
-| The cart changes before resending                      | **Replace** it                                                                                           | It is a different order now; the old key with a new request would get a `422`                                  |
-| A clear "no" (`400`, e.g. out of stock)                | Usually **replace** it, because the user changes something                                               | Resending the same key is still safe: nothing was stored for the failed attempt                                |
+The server's guarantee depends on the client reusing keys correctly:
+
+- Create a key (e.g. a UUID) when an attempt starts, and send the same key on every retry of it.
+- No response is not a failure: on a timeout, network error, `5xx` or `409`, retry with the same key.
+  Never switch to a new key while the outcome is unknown; the first request may have succeeded.
+- After a definite answer (`201`, or a `400`/`422` the user fixes), discard the key; the next attempt gets a new one.
+- Disabling the button is good UX but not a guarantee; the backend is what protects the order.
 
 The same rules apply to payment: one key per payment attempt, reused on every retry of that attempt.
-
-Disabling the button after the first click is good UX, but it is not a guarantee: reloads, second
-tabs and automatic retries by browsers or gateways bypass it. The backend check is what protects
-the order.
 
 ## 9. Request fingerprint
 
@@ -198,8 +193,8 @@ for a retry.
 | A retry after a lost response gets | `409` "payment already exists" | The original `201` with the payment |
 
 A new key for an order that already has a payment is a new attempt, so the dedup rules still apply
-and it returns `409`. The same happens to a retry after its key expired: the key is gone, but the
-one-payment-per-order rule is permanent, so it returns `409`, or `400` if the order is already paid.
+and it returns `409`. Once keys expire (see Limitations), a retry after expiry gets the same treatment. 
+The key is gone, but the one-payment-per-order rule is permanent, so it returns `409`, or `400` if the order is already paid.
 The key improves the answer; the invariant guarantees correctness.
 
 `PaymentFacade` has no retry loop. A deadlock needs two transactions each waiting for a lock the
@@ -214,7 +209,7 @@ verify state against real PostgreSQL (Testcontainers).
 
 | Test                                             | Type           | What it proves                                                                                                                                                                                         |
 |--------------------------------------------------|----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `OrderControllerTest`, `PaymentControllerTest`   | Unit (MockMvc) | The header is required: missing, blank or too long → `400`, and the facade is never called. `409` and `422` map to the right responses                                                                 |
+| `OrderControllerTest`, `PaymentControllerTest`   | Unit (MockMvc) | The header is required: missing, blank or too long → `400`, and the facade is never called. `OrderControllerTest` also checks that `409` and `422` map to the right responses                          |
 | `OrderFacadeTest`, `PaymentFacadeTest`           | Unit           | The right `IdempotencyRequest` is built; the payment fingerprint includes the `orderId` (different orders → different hashes, same input → identical requests); `OrderFacade` retries lock failures    |
 | `RequestHasherTest`                              | Unit           | Same input → same hash; different input → different hash; output is 64-char hex                                                                                                                        |
 | `IdempotencyExecutorTest`                        | Unit           | All seven routes: pass-through, replay, two rethrows, missing row → `409`, hash or endpoint mismatch → `422`                                                                                           |

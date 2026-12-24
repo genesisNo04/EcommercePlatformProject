@@ -40,29 +40,31 @@ Requirements: JDK 24 and Docker (Testcontainers starts PostgreSQL and Redis).
 
 ## API overview
 
-| Area | Endpoints | Access                               |
-|------|-----------|--------------------------------------|
-| Auth | `POST /api/auth/register`, `POST /api/auth/login` | Public                               |
-| Products | `GET /api/products`, `GET /api/products/{id}` | Public                               |
-| | `POST /api/products`, `PUT`, `PATCH`, `DELETE /api/products/{id}` | Admin                                |
-| Cart | `GET /api/cart`, `POST /api/cart/items`, `PATCH`/`DELETE /api/cart/items/{productId}`, `DELETE /api/cart` | Authenticated user (own cart only)   |
-| Orders | `POST /api/orders`, `POST /api/orders/checkout`, `GET /api/orders`, `GET /api/orders/{id}`, `PATCH /api/orders/{id}/cancel` | Authenticated user (own orders only) |
-| Payments | `POST`, `GET`, `PATCH /api/orders/{orderId}/payments`, `POST .../payments/confirm` | Authenticated user (own orders only) |
-| Users | `GET`/`PUT`/`PATCH /api/users/{id}` | Owner or admin                       |
-| | `GET /api/users`, `DELETE /api/users/{id}`, `POST /api/admin/users` | Admin                                |
+| Area     | Endpoints                                                                                                                                                                        | Access                               |
+|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------|
+| Auth     | `POST /api/auth/register`, `POST /api/auth/login`                                                                                                                                | Public                               |
+| Products | `GET /api/products`, `GET /api/products/{id}`                                                                                                                                    | Public                               |
+|          | `POST /api/products`, `PUT`, `PATCH`, `DELETE /api/products/{id}`                                                                                                                | Admin                                |
+| Cart     | `GET /api/cart`, `POST /api/cart/items`, `PATCH`/`DELETE /api/cart/items/{productId}`, `DELETE /api/cart`                                                                        | Authenticated user (own cart only)   |
+| Orders   | `POST /api/orders`¹, `POST /api/orders/checkout`¹, `GET /api/orders`, `GET /api/orders/{id}`, `PATCH /api/orders/{id}/cancel`   | Authenticated user (own orders only) |
+| Payments | `POST`¹, `GET`, `PATCH /api/orders/{orderId}/payments`, `POST .../payments/confirm`                                                                     | Authenticated user (own orders only) |
+| Users    | `GET`/`PUT`/`PATCH /api/users/{id}`                                                                                                                                              | Owner or admin                       |
+|          | `GET /api/users`, `DELETE /api/users/{id}`, `POST /api/admin/users`                                                                                                              | Admin                                |
+
+¹ Requires an `Idempotency-Key` header (see [Idempotency](#idempotency)).
 
 Errors use one JSON format (`timestamp`, `status`, `error`, `message`, `uri`). 
 
-Errors use one JSON format (`timestamp`, `status`, `error`, `message`, `uri`).
 Concurrency conflicts return `409 Conflict`; reusing an `Idempotency-Key` for a different request returns `422 Unprocessable Content`.
 
 **`POST .../payments/confirm`** simulates the payment provider's callback so the payment flow can be tested end to end. In production this would be a webhook from the provider, verified by its signature, not something a customer calls.
 
 ## Idempotency
+
 `POST /api/orders`, `POST /api/orders/checkout` and `POST /api/orders/{orderId}/payments`
 require an `Idempotency-Key` header, so a client can safely retry after a timeout or a dropped connection.
 
-**Idempotency key.** 
+**Rules for clients** 
 
 - Generate a new key (for example a UUID) **once per attempt**, and send **the same key on every retry** of that attempt.
 - If the request changes (the user edits the order, picks another payment method), use a **new** key.
@@ -81,7 +83,7 @@ require an `Idempotency-Key` header, so a client can safely retry after a timeou
 
 ## Project structure
 
-Organized by feature: `auth`, `product`, `cart`, `order`, `payment`, `user`, `admin`, `security`, plus `common` (caching, exceptions, logging, rate limiting).
+Organized by feature: `auth`, `product`, `cart`, `order`, `payment`, `user`, `admin`, `security`, plus `common` (caching, exceptions, idempotency, logging, rate limiting).
 Database migrations live in `src/main/resources/db/migration`.
 
 ## Limitations
