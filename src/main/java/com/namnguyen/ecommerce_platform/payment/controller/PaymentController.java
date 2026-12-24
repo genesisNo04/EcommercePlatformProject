@@ -3,9 +3,12 @@ package com.namnguyen.ecommerce_platform.payment.controller;
 import com.namnguyen.ecommerce_platform.payment.dto.PaymentRequest;
 import com.namnguyen.ecommerce_platform.payment.dto.PaymentResponse;
 import com.namnguyen.ecommerce_platform.payment.enums.PaymentStatus;
+import com.namnguyen.ecommerce_platform.payment.service.PaymentFacade;
 import com.namnguyen.ecommerce_platform.payment.service.PaymentService;
 import com.namnguyen.ecommerce_platform.security.user.CustomUserDetails;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 public class PaymentController {
 
     private final PaymentService paymentService;
+    private final PaymentFacade paymentFacade;
 
     @GetMapping
     public ResponseEntity<PaymentResponse> getPayment(
@@ -37,14 +41,16 @@ public class PaymentController {
     @PostMapping
     public ResponseEntity<PaymentResponse> submitPayment(
             @AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestHeader("Idempotency-Key") @NotBlank @Size(max = 255) String idempotencyKey,
             @PathVariable Long orderId,
             @Valid @RequestBody PaymentRequest request) {
         return ResponseEntity
                 .status(HttpStatus.CREATED)
-                .body(paymentService.submitPayment(
+                .body(paymentFacade.submitPayment(
                         orderId,
                         userDetails.getUserId(),
-                        request
+                        request,
+                        idempotencyKey
                 ));
     }
 

@@ -11,6 +11,7 @@ import com.namnguyen.ecommerce_platform.payment.enums.PaymentStatus;
 import com.namnguyen.ecommerce_platform.user.entity.User;
 import com.namnguyen.ecommerce_platform.user.enums.Role;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -20,6 +21,7 @@ import java.util.List;
 import static com.namnguyen.ecommerce_platform.testutil.MockAuthentication.*;
 import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 import static com.namnguyen.ecommerce_platform.testutil.messages.CommonTestMessages.VALIDATION_FAILED;
+import static com.namnguyen.ecommerce_platform.testutil.messages.IdempotencyKeyMessages.IDEMPOTENCY_KEY_REUSED;
 import static com.namnguyen.ecommerce_platform.testutil.messages.PaymentTestMessages.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -46,6 +48,7 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         MvcResult result = mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isCreated())
@@ -72,7 +75,113 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    void submitPayment_whenPaymentAlreadyExists_returnsConflict() throws Exception {
+    void submitPayment_whenRequestIsMadeTwice_replaysFirstResponse() throws Exception {
+        User user = persistDefaultCustomer();
+
+        BigDecimal total = BigDecimal.valueOf(299.99);
+
+        Order order = persistOrder(
+                total,
+                OrderStatus.PENDING_PAYMENT,
+                user,
+                List.of(),
+                null
+        );
+
+        PaymentRequest paymentRequest = new PaymentRequest(PaymentMethod.CARD);
+
+        authenticateUser(user.getId());
+
+        MvcResult firstResult = mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest)))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        MvcResult secondResult = mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest)))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        PaymentResponse firstPaymentResponse = objectMapper.readValue(
+                firstResult.getResponse().getContentAsString(),
+                PaymentResponse.class
+        );
+
+        PaymentResponse secondPaymentResponse = objectMapper.readValue(
+                secondResult.getResponse().getContentAsString(),
+                PaymentResponse.class
+        );
+
+        assertThat(secondPaymentResponse).isEqualTo(firstPaymentResponse);
+
+        Integer keyRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_keys", Integer.class
+        );
+
+        assertThat(keyRows).isEqualTo(1);
+        assertThat(paymentRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void submitPayment_whenSameKeyUsedForDifferentOrder_returnsUnprocessableContent() throws Exception {
+        User user = persistDefaultCustomer();
+
+        BigDecimal total = BigDecimal.valueOf(299.99);
+
+        Order firstOrder = persistOrder(
+                total,
+                OrderStatus.PENDING_PAYMENT,
+                user,
+                List.of(),
+                null
+        );
+
+        Order secondOrder = persistOrder(
+                total,
+                OrderStatus.PENDING_PAYMENT,
+                user,
+                List.of(),
+                null
+        );
+
+        PaymentRequest paymentRequest = new PaymentRequest(PaymentMethod.CARD);
+
+        authenticateUser(user.getId());
+
+        mockMvc.perform(post(paymentUri(firstOrder.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest)))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post(paymentUri(secondOrder.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.timestamp").exists())
+                .andExpect(jsonPath("$.status").value(HttpStatus.UNPROCESSABLE_CONTENT.value()))
+                .andExpect(jsonPath("$.error").value(HttpStatus.UNPROCESSABLE_CONTENT.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(IDEMPOTENCY_KEY_REUSED))
+                .andExpect(jsonPath("$.uri").value(paymentUri(secondOrder.getId())));
+
+        Integer keyRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_keys", Integer.class
+        );
+
+        assertThat(keyRows).isEqualTo(1);
+        assertThat(paymentRepository.count()).isEqualTo(1);
+
+        assertThat(paymentRepository.findByOrderId(firstOrder.getId())).isPresent();
+        assertThat(paymentRepository.findByOrderId(secondOrder.getId())).isEmpty();
+    }
+
+    @Test
+    void submitPayment_whenPaymentAlreadyExists_returnsConflictWithoutStoringKey() throws Exception {
         User user = persistDefaultCustomer();
 
         BigDecimal total = BigDecimal.valueOf(299.99);
@@ -97,10 +206,15 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value(PAYMENT_ALREADY_EXISTS));
+
+        Integer keyRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_keys", Integer.class);
+        assertThat(keyRows).isZero();
 
         assertThat(paymentRepository.count()).isEqualTo(1);
     }
@@ -123,6 +237,7 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isBadRequest())
@@ -141,6 +256,7 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         mockMvc.perform(post(paymentUri(orderId))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isNotFound())
@@ -171,6 +287,7 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest())
@@ -202,6 +319,7 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
         authenticateUser(user.getId());
 
         mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(requestBody))
                 .andExpect(status().isBadRequest())
@@ -240,6 +358,7 @@ public class PaymentIntegrationTest extends BaseIntegrationTest {
         authenticateUser(otherUser.getId());
 
         mockMvc.perform(post(paymentUri(order.getId()))
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(paymentRequest)))
                 .andExpect(status().isNotFound());

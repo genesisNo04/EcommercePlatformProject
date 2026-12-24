@@ -7,11 +7,12 @@ with every guarantee proven by integration tests against real PostgreSQL and Red
 ## Highlights
 
 - **Concurrency-safe stock and orders:** atomic conditional updates, row locks, optimistic locking, deadlock-free lock ordering and bounded retry. See **[docs/concurrency.md](docs/concurrency.md)** for each bug, how it was reproduced and how it was fixed.
+- **Idempotent POSTs:** clients can safely retry with an `Idempotency-Key` header. The key and a request fingerprint are claimed in the same transaction as the work, and a retry gets the stored response replayed. See **[docs/idempotency.md](docs/idempotency.md)**.
 - **Database as the final authority:** schema managed by Flyway migrations, Hibernate in `validate` mode, unique and check constraints as a safety net.
 - **Redis:** product caching with eviction after commit, and a token-bucket rate limiter implemented as a Lua script.
 - **Security:** JWT authentication, role-based access (`ADMIN` / `CUSTOMER`), users can only access their own data.
 - **Operations:** Docker multi-stage build, Docker Compose stack, health and metrics endpoints, correlation IDs in logs.
-- **Tests:** 500+ unit and integration tests; concurrency tests run real parallel requests with Testcontainers.
+- **Tests:** 600+ unit and integration tests; concurrency tests run real parallel requests with Testcontainers.
 
 ## Tech stack
 
@@ -39,28 +40,54 @@ Requirements: JDK 24 and Docker (Testcontainers starts PostgreSQL and Redis).
 
 ## API overview
 
-| Area | Endpoints | Access                               |
-|------|-----------|--------------------------------------|
-| Auth | `POST /api/auth/register`, `POST /api/auth/login` | Public                               |
-| Products | `GET /api/products`, `GET /api/products/{id}` | Public                               |
-| | `POST /api/products`, `PUT`, `PATCH`, `DELETE /api/products/{id}` | Admin                                |
-| Cart | `GET /api/cart`, `POST /api/cart/items`, `PATCH`/`DELETE /api/cart/items/{productId}`, `DELETE /api/cart` | Authenticated user (own cart only)   |
-| Orders | `POST /api/orders`, `POST /api/orders/checkout`, `GET /api/orders`, `GET /api/orders/{id}`, `PATCH /api/orders/{id}/cancel` | Authenticated user (own orders only) |
-| Payments | `POST`, `GET`, `PATCH /api/orders/{orderId}/payments`, `POST .../payments/confirm` | Authenticated user (own orders only) |
-| Users | `GET`/`PUT`/`PATCH /api/users/{id}` | Owner or admin                       |
-| | `GET /api/users`, `DELETE /api/users/{id}`, `POST /api/admin/users` | Admin                                |
+| Area     | Endpoints                                                                                                                                                                        | Access                               |
+|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------|
+| Auth     | `POST /api/auth/register`, `POST /api/auth/login`                                                                                                                                | Public                               |
+| Products | `GET /api/products`, `GET /api/products/{id}`                                                                                                                                    | Public                               |
+|          | `POST /api/products`, `PUT`, `PATCH`, `DELETE /api/products/{id}`                                                                                                                | Admin                                |
+| Cart     | `GET /api/cart`, `POST /api/cart/items`, `PATCH`/`DELETE /api/cart/items/{productId}`, `DELETE /api/cart`                                                                        | Authenticated user (own cart only)   |
+| Orders   | `POST /api/orders`¹, `POST /api/orders/checkout`¹, `GET /api/orders`, `GET /api/orders/{id}`, `PATCH /api/orders/{id}/cancel`   | Authenticated user (own orders only) |
+| Payments | `POST`¹, `GET`, `PATCH /api/orders/{orderId}/payments`, `POST .../payments/confirm`                                                                     | Authenticated user (own orders only) |
+| Users    | `GET`/`PUT`/`PATCH /api/users/{id}`                                                                                                                                              | Owner or admin                       |
+|          | `GET /api/users`, `DELETE /api/users/{id}`, `POST /api/admin/users`                                                                                                              | Admin                                |
 
-Errors use one JSON format (`timestamp`, `status`, `error`, `message`, `uri`). Concurrency conflicts return `409 Conflict`.
+¹ Requires an `Idempotency-Key` header (see [Idempotency](#idempotency)).
+
+Errors use one JSON format (`timestamp`, `status`, `error`, `message`, `uri`). 
+
+Concurrency conflicts return `409 Conflict`; reusing an `Idempotency-Key` for a different request returns `422 Unprocessable Content`.
 
 **`POST .../payments/confirm`** simulates the payment provider's callback so the payment flow can be tested end to end. In production this would be a webhook from the provider, verified by its signature, not something a customer calls.
 
+## Idempotency
+
+`POST /api/orders`, `POST /api/orders/checkout` and `POST /api/orders/{orderId}/payments`
+require an `Idempotency-Key` header, so a client can safely retry after a timeout or a dropped connection.
+
+**Rules for clients** 
+
+- Generate a new key (for example a UUID) **once per attempt**, and send **the same key on every retry** of that attempt.
+- If the request changes (the user edits the order, picks another payment method), use a **new** key.
+- Keys are scoped to the user.
+
+**Responses**
+
+| Response | Meaning | What the client should do |
+|----------|---------|---------------------------|
+| Original status and body (e.g. `201`) | The same key and the same request were already processed: the stored response is replayed, nothing runs twice | Treat it as the result |
+| `422 Unprocessable Content` | The key was already used for a **different** request (different body, endpoint or order) | Use a new key for the new request |
+| `409 Conflict` | The request could not be completed | Retry with the **same** key |
+| `400 Bad Request` | The header is missing, blank or longer than 255 characters | Send a valid key |
+
+**Payments:** a new key for an order that already has a payment still returns `409`, because each order can have only one payment.
+
 ## Project structure
 
-Organized by feature: `auth`, `product`, `cart`, `order`, `payment`, `user`, `admin`, `security`, plus `common` (caching, exceptions, logging, rate limiting).
+Organized by feature: `auth`, `product`, `cart`, `order`, `payment`, `user`, `admin`, `security`, plus `common` (caching, exceptions, idempotency, logging, rate limiting).
 Database migrations live in `src/main/resources/db/migration`.
 
-## Limitation
+## Limitations
 
-Paid orders can't be canceled; that needs a refund flow.
-
-Currently, if order is in pending payment, the stock is hold forever. Need to add time limit to cancel order if payment is  not made yet.
+- Paid orders can't be canceled; that needs a refund flow.
+- Stock for an order in `PENDING_PAYMENT` stays reserved until the order is paid or canceled. Unpaid orders should expire after a time limit and release their stock.
+- Idempotency keys are not cleaned up yet (planned: a scheduled job deleting keys older than 24 hours).

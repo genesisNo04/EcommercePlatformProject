@@ -25,6 +25,14 @@ public final class ExceptionErrorMessages {
         return "Invalid parameter: " + parameter  + ".";
     }
 
+    public static String missingParameter(String parameter) {
+        return "Missing required parameter: " + parameter + ".";
+    }
+
+    public static String missingHeader(String headerName) {
+        return "Missing required header: " + headerName + ".";
+    }
+
     public static String invalidEnumValue(
             Object value,
             String parameter,

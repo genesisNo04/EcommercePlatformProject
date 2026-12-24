@@ -11,6 +11,7 @@
     import com.namnguyen.ecommerce_platform.order.entity.Order;
     import com.namnguyen.ecommerce_platform.order.entity.OrderItem;
     import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
+    import com.namnguyen.ecommerce_platform.payment.dto.PaymentResponse;
     import com.namnguyen.ecommerce_platform.payment.entity.Payment;
     import com.namnguyen.ecommerce_platform.payment.enums.PaymentMethod;
     import com.namnguyen.ecommerce_platform.payment.enums.PaymentStatus;
@@ -26,6 +27,7 @@
     import org.springframework.http.HttpStatus;
 
     import java.math.BigDecimal;
+    import java.time.LocalDateTime;
     import java.util.ArrayList;
 
     public final class TestDataFactory {
@@ -509,6 +511,18 @@
                     .quantity(quantity)
                     .price(price)
                     .build();
+        }
+
+        public static PaymentResponse createDefaultPaymentResponse(Long orderId) {
+            return new PaymentResponse(
+                    1L,
+                    orderId,
+                    BigDecimal.valueOf(10.99),
+                    PaymentMethod.CARD,
+                    PaymentStatus.SUCCESS,
+                    LocalDateTime.now(),
+                    LocalDateTime.now()
+            );
         }
 
         public static IdempotencyRequest createDefaultIdempotencyRequest() {
