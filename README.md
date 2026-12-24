@@ -1,3 +1,5 @@
+![CI](https://github.com/genesisNo04/EcommercePlatformProject/actions/workflows/ci.yml/badge.svg)
+
 # E-commerce Platform API
 
 A REST API for an online shop: products, carts, orders and payments, built with Spring Boot.
