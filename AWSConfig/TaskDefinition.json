@@ -12,7 +12,7 @@
   "containerDefinitions": [
     {
       "name": "ecommerce-app",
-      "image": "667512625163.dkr.ecr.us-east-1.amazonaws.com/ecommerce-platform:latest",
+      "image": "667512625163.dkr.ecr.us-east-1.amazonaws.com/ecommerce-platform:6755c50",
       "essential": true,
       "dependsOn": [
         { "containerName": "redis", "condition": "HEALTHY" }
