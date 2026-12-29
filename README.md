@@ -13,12 +13,12 @@ with every guarantee proven by integration tests against real PostgreSQL and Red
 - **Database as the final authority:** schema managed by Flyway migrations, Hibernate in `validate` mode, unique and check constraints as a safety net.
 - **Redis:** product caching with eviction after commit, and a token-bucket rate limiter implemented as a Lua script.
 - **Security:** JWT authentication, role-based access (`ADMIN` / `CUSTOMER`), users can only access their own data.
-- **Operations:** Docker multi-stage build, Docker Compose stack, health and metrics endpoints, correlation IDs in logs.
+- **Operations:** Docker multi-stage build, Docker Compose stack, health and metrics endpoints, correlation IDs in logs. CI/CD with GitHub Actions deploying to AWS ECS (see [CI/CD](#cicd)).
 - **Tests:** 600+ unit and integration tests; concurrency tests run real parallel requests with Testcontainers.
 
 ## Tech stack
 
-Java 24 · Spring Boot 4.1 (Web MVC, Data JPA, Security, Cache, Validation, Actuator) · PostgreSQL 18 · Flyway · Redis 7 · JWT · JUnit 6, Mockito, AssertJ, Testcontainers · Maven · Docker
+Java 24 · Spring Boot 4.1 (Web MVC, Data JPA, Security, Cache, Validation, Actuator) · PostgreSQL 18 · Flyway · Redis 7 · JWT · JUnit 6, Mockito, AssertJ, Testcontainers · Maven · Docker · GitHub Actions · AWS (ECS Fargate, ECR, RDS, SSM)
 
 ## Running locally
 
@@ -88,8 +88,36 @@ require an `Idempotency-Key` header, so a client can safely retry after a timeou
 Organized by feature: `auth`, `product`, `cart`, `order`, `payment`, `user`, `admin`, `security`, plus `common` (caching, exceptions, idempotency, logging, rate limiting).
 Database migrations live in `src/main/resources/db/migration`.
 
+## CI/CD
+
+The pipeline is one GitHub Actions workflow (`.github/workflows/ci.yml`) with two jobs.
+
+**`build`** runs the full test suite and packages the app. It runs on every pull request to `master`,
+and a passing build is required before a PR can be merged.
+
+**`deploy`** runs after a merge to `master`, once `build` has passed again. It waits for manual
+approval in the `production` environment, then:
+
+1. Checks out the code
+2. Gets temporary AWS credentials through OIDC by assuming an IAM role (no AWS keys are stored in GitHub)
+3. Logs in to ECR
+4. Builds the Docker image, tags it with the commit SHA, and pushes it to ECR
+5. Writes the new image into the task definition (`AWSConfig/TaskDefinition.json`)
+6. Registers it as a new revision, updates the ECS service, and waits until the new task is running
+
+ECS replaces the old task with a rolling update. If the new task fails to start, the deployment
+circuit breaker rolls back to the previous revision.
+
+**Infrastructure:** ECS on Fargate (one task: the app and a Redis sidecar), RDS PostgreSQL, images in
+ECR, secrets in SSM Parameter Store, logs in CloudWatch.
+
+**Security:** the IAM role can only be assumed from this repository's `production` environment, and
+can only push to one ECR repository and update one ECS service.
+
 ## Limitations
 
 - Paid orders can't be canceled; that needs a refund flow.
 - Stock for an order in `PENDING_PAYMENT` stays reserved until the order is paid or canceled. Unpaid orders should expire after a time limit and release their stock.
 - Idempotency keys are not cleaned up yet (planned: a scheduled job deleting keys older than 24 hours).
+- No load balancer: the task's public IP changes on every deployment. An Application Load Balancer would give a stable address.
+- Redis runs as a sidecar in the same task, so the cache and rate limiter are per task. That's correct with one task; running several would need a shared Redis (e.g. ElastiCache).
