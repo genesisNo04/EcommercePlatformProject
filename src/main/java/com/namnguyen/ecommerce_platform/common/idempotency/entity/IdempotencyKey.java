@@ -49,11 +49,14 @@ public class IdempotencyKey {
     private String responseBody;
 
     @Column(name = "created_at", nullable = false)
+    @Setter(AccessLevel.NONE)
     private LocalDateTime createdAt;
 
     @PrePersist
     public void prePersist() {
-        createdAt = LocalDateTime.now();
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
+        }
     }
 
     public static IdempotencyKey claim(IdempotencyRequest idempotencyRequest) {
