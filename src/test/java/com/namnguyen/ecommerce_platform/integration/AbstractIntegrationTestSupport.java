@@ -4,6 +4,8 @@ import com.namnguyen.ecommerce_platform.cart.entity.Cart;
 import com.namnguyen.ecommerce_platform.cart.entity.CartItem;
 import com.namnguyen.ecommerce_platform.cart.repository.CartItemRepository;
 import com.namnguyen.ecommerce_platform.cart.repository.CartRepository;
+import com.namnguyen.ecommerce_platform.common.idempotency.entity.IdempotencyKey;
+import com.namnguyen.ecommerce_platform.common.idempotency.repository.IdempotencyKeyRepository;
 import com.namnguyen.ecommerce_platform.order.entity.Order;
 import com.namnguyen.ecommerce_platform.order.entity.OrderItem;
 import com.namnguyen.ecommerce_platform.order.enums.OrderStatus;
@@ -24,11 +26,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.cache.CacheManager;
-import org.springframework.cache.support.NoOpCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -38,6 +38,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -47,6 +48,7 @@ import static com.namnguyen.ecommerce_platform.testutil.TestDataFactory.*;
 @ActiveProfiles("test")
 @Import(AbstractIntegrationTestSupport.IntegrationTestConfig.class)
 public abstract class AbstractIntegrationTestSupport {
+
     @Autowired
     protected MockMvc mockMvc;
 
@@ -76,6 +78,9 @@ public abstract class AbstractIntegrationTestSupport {
 
     @Autowired
     protected PaymentRepository paymentRepository;
+
+    @Autowired
+    protected IdempotencyKeyRepository idempotencyKeyRepository;
 
     @BeforeEach
     protected void cleanDatabase() {
@@ -246,5 +251,17 @@ public abstract class AbstractIntegrationTestSupport {
                 .order(order)
                 .amount(amount)
                 .build());
+    }
+
+    protected IdempotencyKey persistIdempotencyKey(User user, String key, LocalDateTime createdAt) {
+        return idempotencyKeyRepository.save(
+                IdempotencyKey.builder()
+                        .idempotencyKey(key)
+                        .userId(user.getId())
+                        .endpoint(ORDER_URI)
+                        .requestHash(VALID_REQUEST_HASH)
+                        .responseStatus(HttpStatus.CREATED.value())
+                        .createdAt(createdAt)
+                        .build());
     }
 }

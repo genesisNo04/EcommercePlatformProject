@@ -15,7 +15,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-public class IdempotencyCleanUpServiceTest {
+public class IdempotencyKeyCleanUpServiceTest {
 
     @Mock
     private IdempotencyKeyRepository idempotencyKeyRepository;
@@ -34,13 +34,29 @@ public class IdempotencyCleanUpServiceTest {
     @Test
     void deleteExpiredKeys_returnNumbersOfRecordDeleted() {
         int expectedDelete = 10;
-        LocalDateTime expectedCutoff = LocalDateTime.of(2026, 12, 29, 12, 0);
+        LocalDateTime expectedCutOff = LocalDateTime.of(2026, 12, 29, 12, 0);
 
-        when(idempotencyKeyRepository.deleteOlderThan(expectedCutoff)).thenReturn(expectedDelete);
+        when(idempotencyKeyRepository.deleteOlderThan(expectedCutOff)).thenReturn(expectedDelete);
 
         int deletedKeys = idempotencyKeyCleanUpService.deleteExpiredKeys();
 
         assertThat(deletedKeys).isEqualTo(expectedDelete);
-        verify(idempotencyKeyRepository).deleteOlderThan(expectedCutoff);
+        verify(idempotencyKeyRepository).deleteOlderThan(expectedCutOff);
+    }
+
+    @Test
+    void deleteExpiredKeys_usesConfiguredTtl() {
+        IdempotencyKeyCleanUpService serviceWith48hTtl = new IdempotencyKeyCleanUpService(
+                idempotencyKeyRepository, FIXED_CLOCK, Duration.ofHours(48)
+        );
+
+        LocalDateTime expectedCutOff = LocalDateTime.of(2026, 12, 28, 12, 0);
+
+        when(idempotencyKeyRepository.deleteOlderThan(expectedCutOff)).thenReturn(3);
+
+        int deleted = serviceWith48hTtl.deleteExpiredKeys();
+
+        assertThat(deleted).isEqualTo(3);
+        verify(idempotencyKeyRepository).deleteOlderThan(expectedCutOff);
     }
 }
